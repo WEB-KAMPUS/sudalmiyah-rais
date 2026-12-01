@@ -257,13 +257,13 @@ export default function MasjidMuSection() {
           <div className="space-y-2 text-center md:text-left">
             <h3 className="text-xl sm:text-2xl font-bold font-serif">
               {isEn
-                ? "Realizing Progressive LPCR-PM Model Mosque Standards"
-                : "Mewujudkan Standar Masjid Percontohan LPCR-PM Berkemajuan"}
+                ? "Realizing an Amal Usaha Muhammadiyah (AUM) Model Mosque"
+                : "Mewujudkan Masjid Percontohan Amal Usaha Muhammadiyah (AUM)"}
             </h3>
             <p className="text-xs sm:text-sm text-stone-200 max-w-2xl leading-relaxed">
               {isEn
-                ? "Support strengthening the role of mosques in LPCR-PM and Amal Usaha Muhammadiyah (AUM) through active congregational worship, AIK study groups, digital prayer spaces, and noble infaq donations."
-                : "Dukung penguatan peran masjid di lingkungan LPCR-PM dan Amal Usaha Muhammadiyah (AUM) melalui partisipasi aktif ibadah berjamaah, penguatan kajian AIK, pemanfaatan ruang ibadah digital, serta saluran infaq berkah."}
+                ? "Focused on building and strengthening the congregation, human resources, and network systems, managed professionally to bring meaningful impact to the campus community."
+                : "Fokus pada membangun dan memperkuat jama'ah, SDM, sistem jaringan, dan dijalankan secara profesional agar berdampak kepada masyarakat kampus."}
             </p>
           </div>
 
