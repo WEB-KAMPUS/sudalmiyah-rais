@@ -100,18 +100,18 @@ export default function AgendaSection({ isHomePage = false, limit = 3 }: AgendaS
           <h1 className="text-3xl sm:text-4xl lg:text-5xl font-extrabold text-stone-900 tracking-tight font-serif">
             {isEn ? (
               <>
-                Agendas &amp; Lectures <span className="text-[#003B73]">Sudalmiyah Mosque</span>
+                Agendas &amp; Activities <span className="text-[#003B73]">Campus Mosque</span>
               </>
             ) : (
               <>
-                Agenda &amp; Kajian <span className="text-[#003B73]">Masjid Sudalmiyah</span>
+                Agenda dan Kegiatan <span className="text-[#003B73]">Masjid Kampus</span>
               </>
             )}
           </h1>
           <p className="text-sm sm:text-base text-stone-600 mt-3 leading-relaxed">
             {isEn
-              ? "Join congregational worship, progressive student study circles, and Al-Qur'an tahsin classes at Campus 2 UMS."
-              : "Ikuti kegiatan ibadah berjamaah, kajian tematik mahasiswa berkemajuan, serta kelas bimbingan tahsin Al-Qur'an di lingkungan Kampus 2 UMS."}
+              ? "Join congregational prayer activities and progressive student study circles across UMS campus mosques."
+              : "Ikuti kegiatan shalat berjama'ah, kajian tematik mahasiswa berkemajuan di lingkungan masjid kampus UMS"}
           </p>
         </div>
 
