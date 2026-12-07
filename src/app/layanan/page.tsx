@@ -48,6 +48,8 @@ export default function LayananPage() {
 
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState<string | null>(null);
+  const [autoWaNotified, setAutoWaNotified] = useState(false);
+  const [waPopupBlocked, setWaPopupBlocked] = useState(false);
   const [submittedData, setSubmittedData] = useState<{
     applicantName: string;
     organization: string;
@@ -59,10 +61,42 @@ export default function LayananPage() {
     eventDate: string;
     startTime: string;
     endTime: string;
+    letterUrl?: string;
+    notes?: string;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [bookings, setBookings] = useState<FacilityBooking[]>([]);
   const [filterStatus, setFilterStatus] = useState<"ALL" | "APPROVED" | "PENDING">("ALL");
+
+  const PAK_DODI_WA_NUMBER = "628122684688";
+
+  const buildPakDodiWaUrl = (data: {
+    applicantName: string;
+    organization: string;
+    applicantPhone: string;
+    nim: string;
+    mosqueName?: string;
+    facilityName: string;
+    eventTitle: string;
+    eventDate: string;
+    startTime: string;
+    endTime: string;
+    letterUrl?: string;
+  }) => {
+    const text =
+      `Assalamu'alaikum Pak Dodi (LPPIK / Penanggung Jawab Masjid Kampus UMS), saya menginformasikan pengajuan peminjaman ruang/fasilitas di Portal Resmi Masjid Kampus UMS:\n\n` +
+      `• Nama Peminjam: ${data.applicantName}\n` +
+      `• NIM: ${data.nim.toUpperCase()}\n` +
+      `• No. WhatsApp Peminjam: ${data.applicantPhone}\n` +
+      `• Lembaga / Ortom / UKM: ${data.organization}\n` +
+      `• Pilihan Masjid: ${data.mosqueName || "Masjid Hj. Sudalmiyah Rais"}\n` +
+      `• Ruang / Fasilitas / Barang: ${data.facilityName}\n` +
+      `• Nama Agenda: ${data.eventTitle}\n` +
+      `• Tanggal & Jam: ${data.eventDate} (${data.startTime} - ${data.endTime} WIB)\n` +
+      (data.letterUrl ? `• Tautan Surat: ${data.letterUrl}\n` : "") +
+      `\nMohon izin dan konfirmasinya, Pak. Terima kasih. Jazakallahu khair.`;
+    return `https://wa.me/${PAK_DODI_WA_NUMBER}?text=${encodeURIComponent(text)}`;
+  };
 
   const fetchBookings = async () => {
     try {
@@ -85,17 +119,36 @@ export default function LayananPage() {
     setSuccess(null);
 
     try {
+      const payloadSnapshot = { ...formData };
       const res = await fetch("/api/bookings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(formData),
+        body: JSON.stringify(payloadSnapshot),
       });
 
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Gagal mengajukan permohonan.");
 
-      setSuccess("Permohonan peminjaman ruang & fasilitas berhasil diajukan dan sedang menunggu verifikasi/ACC dari Takmir Masjid Kampus UMS.");
-      setSubmittedData({ ...formData });
+      const serverNotified = Boolean(json.autoWaNotified);
+      setAutoWaNotified(serverNotified);
+      setSubmittedData(payloadSnapshot);
+      setSuccess(
+        serverNotified
+          ? "Permohonan peminjaman berhasil diajukan dan notifikasi otomatis telah dikirimkan ke WhatsApp Pak Dodi."
+          : "Permohonan peminjaman ruang & fasilitas berhasil diajukan. Silakan lanjutkan pengiriman notifikasi ke WhatsApp Pak Dodi agar peminjaman tercatat oleh beliau."
+      );
+
+      if (!serverNotified && typeof window !== "undefined") {
+        const waWindow = window.open(
+          buildPakDodiWaUrl(payloadSnapshot),
+          "_blank",
+          "noopener,noreferrer"
+        );
+        setWaPopupBlocked(!waWindow);
+      } else {
+        setWaPopupBlocked(false);
+      }
+
       fetchBookings();
       setFormData({
         applicantName: "",
@@ -280,52 +333,68 @@ export default function LayananPage() {
                             Permohonan Peminjaman Berhasil Diajukan!
                           </h4>
                           <p className="text-xs sm:text-sm text-emerald-800 leading-relaxed">
-                            Data permohonan Anda telah tercatat aman di sistem Takmir Masjid Kampus UMS. Sesuai alur resmi Masjid UMS, silakan kirimkan konfirmasi ke narahubung takmir agar pengajuan Anda segera diverifikasi dan di-ACC.
+                            {autoWaNotified
+                              ? "Data permohonan Anda telah tercatat di sistem dan notifikasi WhatsApp otomatis telah dikirim ke Pak Dodi (+62 812-2684-688). Jika perlu konfirmasi lanjutan, hubungi Pak Dodi atau Takmir melalui tombol di bawah ini:"
+                              : waPopupBlocked
+                              ? "Data permohonan Anda telah tercatat di sistem. Browser memblokir pembukaan otomatis WhatsApp; silakan klik tombol Kirim Notifikasi ke Pak Dodi di bawah ini agar beliau langsung menerima rincian peminjaman Anda:"
+                              : "Data permohonan Anda telah tercatat di sistem dan pesan WhatsApp notifikasi ke Pak Dodi (+62 812-2684-688) telah dibuka. Jika halaman WhatsApp belum muncul, klik tombol di bawah ini:"}
                           </p>
                         </div>
                       </div>
 
                       {submittedData && (
-                        <div className="pt-2 flex flex-col sm:flex-row gap-2.5">
+                        <div className="pt-2 flex flex-col gap-2.5">
                           <a
-                            href={`https://wa.me/6282181488897?text=${encodeURIComponent(
-                              `Assalamu'alaikum Mas Aryawan (Takmir Masjid Kampus UMS), saya telah mengajukan permohonan peminjaman di Portal Resmi Masjid Kampus UMS:\n\n` +
-                              `• Nama Penanggung Jawab: ${submittedData.applicantName}\n` +
-                              `• NIM: ${submittedData.nim}\n` +
-                              `• Lembaga / Ortom / UKM: ${submittedData.organization}\n` +
-                              `• Pilihan Masjid: ${submittedData.mosqueName || "Masjid Hj. Sudalmiyah Rais"}\n` +
-                              `• Ruang / Fasilitas: ${submittedData.facilityName}\n` +
-                              `• Nama Agenda: ${submittedData.eventTitle}\n` +
-                              `• Tanggal: ${submittedData.eventDate} (${submittedData.startTime} - ${submittedData.endTime} WIB)\n\n` +
-                              `Mohon untuk dapat ditinjau dan diverifikasi/di-ACC. Terima kasih. Jazakallahu khair.`
-                            )}`}
+                            href={buildPakDodiWaUrl(submittedData)}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs shadow-md transition-all active:scale-95 cursor-pointer"
+                            className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-full bg-[#003B73] hover:bg-[#002855] text-white font-bold text-xs shadow-md transition-all active:scale-95 cursor-pointer"
                           >
                             <MessageSquare className="w-4 h-4" />
-                            <span>Konfirmasi ke Takmir Sudalmiyah</span>
+                            <span>Kirim Notifikasi Peminjaman ke Pak Dodi (+62 812-2684-688)</span>
                           </a>
 
-                          <a
-                            href={`https://wa.me/6285848601435?text=${encodeURIComponent(
-                              `Assalamu'alaikum Mas Faris (Takmir Masjid Kampus UMS), saya telah mengajukan permohonan peminjaman di Portal Resmi Masjid Kampus UMS:\n\n` +
-                              `• Nama Penanggung Jawab: ${submittedData.applicantName}\n` +
-                              `• NIM: ${submittedData.nim}\n` +
-                              `• Lembaga / Ortom / UKM: ${submittedData.organization}\n` +
-                              `• Pilihan Masjid: ${submittedData.mosqueName || "Masjid Fadhlurrahman"}\n` +
-                              `• Ruang / Fasilitas: ${submittedData.facilityName}\n` +
-                              `• Nama Agenda: ${submittedData.eventTitle}\n` +
-                              `• Tanggal: ${submittedData.eventDate} (${submittedData.startTime} - ${submittedData.endTime} WIB)\n\n` +
-                              `Mohon untuk dapat ditinjau dan diverifikasi/di-ACC. Terima kasih. Jazakallahu khair.`
-                            )}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-xs shadow-md transition-all active:scale-95 cursor-pointer"
-                          >
-                            <MessageSquare className="w-4 h-4" />
-                            <span>Konfirmasi ke Takmir Fadhlurrahman</span>
-                          </a>
+                          <div className="flex flex-col sm:flex-row gap-2.5">
+                            <a
+                              href={`https://wa.me/6282181488897?text=${encodeURIComponent(
+                                `Assalamu'alaikum Mas Aryawan (Takmir Masjid Kampus UMS), saya telah mengajukan permohonan peminjaman di Portal Resmi Masjid Kampus UMS:\n\n` +
+                                `• Nama Penanggung Jawab: ${submittedData.applicantName}\n` +
+                                `• NIM: ${submittedData.nim}\n` +
+                                `• Lembaga / Ortom / UKM: ${submittedData.organization}\n` +
+                                `• Pilihan Masjid: ${submittedData.mosqueName || "Masjid Hj. Sudalmiyah Rais"}\n` +
+                                `• Ruang / Fasilitas: ${submittedData.facilityName}\n` +
+                                `• Nama Agenda: ${submittedData.eventTitle}\n` +
+                                `• Tanggal: ${submittedData.eventDate} (${submittedData.startTime} - ${submittedData.endTime} WIB)\n\n` +
+                                `Mohon untuk dapat ditinjau dan diverifikasi/di-ACC. Terima kasih. Jazakallahu khair.`
+                              )}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs shadow-md transition-all active:scale-95 cursor-pointer"
+                            >
+                              <MessageSquare className="w-4 h-4" />
+                              <span>Konfirmasi ke Takmir Sudalmiyah</span>
+                            </a>
+
+                            <a
+                              href={`https://wa.me/6285848601435?text=${encodeURIComponent(
+                                `Assalamu'alaikum Mas Faris (Takmir Masjid Kampus UMS), saya telah mengajukan permohonan peminjaman di Portal Resmi Masjid Kampus UMS:\n\n` +
+                                `• Nama Penanggung Jawab: ${submittedData.applicantName}\n` +
+                                `• NIM: ${submittedData.nim}\n` +
+                                `• Lembaga / Ortom / UKM: ${submittedData.organization}\n` +
+                                `• Pilihan Masjid: ${submittedData.mosqueName || "Masjid Fadhlurrahman"}\n` +
+                                `• Ruang / Fasilitas: ${submittedData.facilityName}\n` +
+                                `• Nama Agenda: ${submittedData.eventTitle}\n` +
+                                `• Tanggal: ${submittedData.eventDate} (${submittedData.startTime} - ${submittedData.endTime} WIB)\n\n` +
+                                `Mohon untuk dapat ditinjau dan diverifikasi/di-ACC. Terima kasih. Jazakallahu khair.`
+                              )}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-full bg-emerald-800 hover:bg-emerald-900 text-white font-bold text-xs shadow-md transition-all active:scale-95 cursor-pointer"
+                            >
+                              <MessageSquare className="w-4 h-4" />
+                              <span>Konfirmasi ke Takmir Fadhlurrahman</span>
+                            </a>
+                          </div>
                         </div>
                       )}
                     </div>
@@ -585,8 +654,8 @@ export default function LayananPage() {
                       3
                     </span>
                     <div>
-                      <strong className="text-stone-900 block">Konfirmasi Takmir untuk ACC</strong>
-                      <span className="text-stone-600">Hubungi narahubung Takmir via WhatsApp agar permohonan segera diverifikasi dan disetujui.</span>
+                      <strong className="text-stone-900 block">Notifikasi ke Pak Dodi &amp; Konfirmasi Takmir</strong>
+                      <span className="text-stone-600">Setelah formulir dikirim, notifikasi peminjaman diarahkan langsung ke WhatsApp Pak Dodi (+62 812-2684-688) sebagai penanggung jawab tetap serta takmir untuk proses ACC.</span>
                     </div>
                   </div>
                 </div>
@@ -635,6 +704,25 @@ export default function LayananPage() {
                   Hubungi narahubung takmir setelah mengirim formulir untuk konfirmasi ketersediaan dan percepatan persetujuan (ACC):
                 </p>
                 <div className="space-y-2.5 pt-1">
+                  {/* Kontak Utama Tetap: Pak Dodi (LPPIK / Pembina Masjid Kampus UMS) */}
+                  <a
+                    href="https://wa.me/628122684688"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center justify-between gap-2 w-full p-2.5 sm:px-3 rounded-2xl bg-amber-500 hover:bg-amber-600 text-stone-950 font-bold text-xs shadow-sm transition-all hover:scale-[1.01] active:scale-95 cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2.5 text-left">
+                      <div className="w-7 h-7 rounded-xl bg-stone-950/15 flex items-center justify-center shrink-0">
+                        <MessageSquare className="w-3.5 h-3.5 text-stone-950" />
+                      </div>
+                      <div>
+                        <span className="block text-[10px] text-stone-900 font-semibold uppercase tracking-wider">Penanggung Jawab Tetap (LPPIK UMS)</span>
+                        <span className="text-xs font-extrabold text-stone-950">Pak Dodi (+62 812-2684-688)</span>
+                      </div>
+                    </div>
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-stone-950/15 text-stone-950 shrink-0 font-bold">Notifikasi WA</span>
+                  </a>
+
                   {/* Kontak 1: Masjid Hj. Sudalmiyah Rais */}
                   <a
                     href="https://wa.me/6282181488897"
