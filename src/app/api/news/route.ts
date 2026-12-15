@@ -255,7 +255,7 @@ async function fetchUmsNews(): Promise<ApiNewsItem[]> {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
         Accept: "application/json",
       },
-      signal: AbortSignal.timeout(2500),
+      signal: AbortSignal.timeout(2000),
     });
 
     if (res.ok) {
@@ -311,7 +311,7 @@ async function fetchLpcrNews(): Promise<ApiNewsItem[]> {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
         Accept: "application/json",
       },
-      signal: AbortSignal.timeout(2500),
+      signal: AbortSignal.timeout(2000),
     });
 
     if (res.ok) {
@@ -367,7 +367,7 @@ async function fetchMuhammadiyahSoloNews(): Promise<ApiNewsItem[]> {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
         Accept: "application/json",
       },
-      signal: AbortSignal.timeout(2500),
+      signal: AbortSignal.timeout(2000),
     });
 
     if (res.ok) {
@@ -424,10 +424,74 @@ interface NewsMemoryCache {
 }
 
 let newsMemoryCache: NewsMemoryCache | null = null;
+let inflightNewsRefresh: Promise<NewsMemoryCache["data"]> | null = null;
 const NEWS_CACHE_TTL_MS = 30 * 60 * 1000; // 30 menit
 
 export function invalidateNewsCache() {
   newsMemoryCache = null;
+}
+
+async function fetchAndBuildNewsPayload(forceFreshDb = false): Promise<NewsMemoryCache["data"]> {
+  if (inflightNewsRefresh) {
+    return inflightNewsRefresh;
+  }
+
+  inflightNewsRefresh = (async () => {
+    const [db, umsArticles, lpcrArticles, soloArticles] = await Promise.all([
+      getDbAsync(forceFreshDb ? { fresh: true } : undefined),
+      fetchUmsNews(),
+      fetchLpcrNews(),
+      fetchMuhammadiyahSoloNews(),
+    ]);
+
+    // Berita Manual Warta Masjid (dikelola melalui panel admin)
+    const manualArticles: ApiNewsItem[] = (db.manualNews || [])
+      .filter((n) => n.isPublished !== false)
+      .map((item) => ({
+        id: item.id,
+        source: "MASJIDMU",
+        badge: item.badge || "WARTA MASJID",
+        badgeClass: item.badgeClass || "bg-[#003B73] text-white",
+        timeAgo: calculateTimeAgo(item.publishedAt),
+        publishedAt: item.publishedAt,
+        sourceDomain: item.sourceDomain || "masjid.ums.ac.id",
+        sourceUrl: item.sourceUrl || "#",
+        title: item.title,
+        excerpt: item.excerpt,
+        content: item.content,
+        imageUrl: item.imageUrl,
+      }));
+
+    const smArticles = fallbackArticles.filter((a) => a.source === "SUARA_MUHAMMADIYAH");
+    const lensamuArticles = fallbackArticles.filter((a) => a.source === "LENSAMU");
+
+    const officialArticles = [
+      ...manualArticles,
+      tablighAkbarLiveArticle,
+      ...umsArticles.filter((a) => a.id !== tablighAkbarLiveArticle.id),
+      ...lpcrArticles,
+      ...soloArticles,
+      ...smArticles,
+      ...lensamuArticles,
+    ];
+
+    const payload = {
+      success: true,
+      updatedAt: new Date().toISOString(),
+      articles: officialArticles,
+    };
+
+    newsMemoryCache = {
+      data: payload,
+      cachedAt: Date.now(),
+    };
+
+    return payload;
+  })().finally(() => {
+    inflightNewsRefresh = null;
+  });
+
+  return inflightNewsRefresh;
 }
 
 export async function GET(request: Request) {
@@ -435,74 +499,24 @@ export async function GET(request: Request) {
   const isForceRefresh = url.searchParams.get("refresh") === "1";
   const now = Date.now();
 
-  // Jika cache memori masih valid dan tidak dipaksa refresh, langsung kembalikan dalam 0.1ms tanpa fetch eksternal
-  if (!isForceRefresh && newsMemoryCache && now - newsMemoryCache.cachedAt < NEWS_CACHE_TTL_MS) {
+  // Jika cache memori masih valid dan tidak dipaksa refresh, langsung kembalikan dalam <1ms
+  if (!isForceRefresh && newsMemoryCache) {
+    const isFresh = now - newsMemoryCache.cachedAt < NEWS_CACHE_TTL_MS;
+    if (!isFresh) {
+      // Stale-while-revalidate: kembalikan data lama instan sementara refresh di background
+      void fetchAndBuildNewsPayload(false);
+    }
     return NextResponse.json(newsMemoryCache.data, {
       headers: {
         "Cache-Control": "public, s-maxage=1800, stale-while-revalidate=86400",
         "CDN-Cache-Control": "public, s-maxage=1800, stale-while-revalidate=86400",
         "Vercel-CDN-Cache-Control": "public, s-maxage=1800, stale-while-revalidate=86400",
-        "X-News-Cache": "HIT",
+        "X-News-Cache": isFresh ? "HIT" : "STALE",
       },
     });
   }
 
-  // Ambil berita manual dari basis data lokal Takmir dan sumber resmi secara paralel
-  const [db, umsArticles, lpcrArticles, soloArticles] = await Promise.all([
-    getDbAsync(),
-    fetchUmsNews(),
-    fetchLpcrNews(),
-    fetchMuhammadiyahSoloNews(),
-  ]);
-
-  // Berita Manual Warta Masjid (dikelola melalui panel admin)
-  const manualArticles: ApiNewsItem[] = (db.manualNews || [])
-    .filter((n) => n.isPublished !== false)
-    .map((item) => ({
-      id: item.id,
-      source: "MASJIDMU",
-      badge: item.badge || "WARTA MASJID",
-      badgeClass: item.badgeClass || "bg-[#003B73] text-white",
-      timeAgo: calculateTimeAgo(item.publishedAt),
-      publishedAt: item.publishedAt,
-      sourceDomain: item.sourceDomain || "masjid.ums.ac.id",
-      sourceUrl: item.sourceUrl || "#",
-      title: item.title,
-      excerpt: item.excerpt,
-      content: item.content,
-      imageUrl: item.imageUrl,
-    }));
-
-  const smArticles = fallbackArticles.filter((a) => a.source === "SUARA_MUHAMMADIYAH");
-  const lensamuArticles = fallbackArticles.filter((a) => a.source === "LENSAMU");
-
-  // Urutan prioritas:
-  // 1. Warta / Berita Manual Masjid (dibuat pertama sebelum warta lain)
-  // 2. Rekaman Tabligh Akbar
-  // 3. Berita Kampus UMS & LPCR-PM PP Muhammadiyah
-  // 4. Liputan Solo (muhammadiyahsolo.com)
-  // 5. Suara Muhammadiyah & Lensamu
-  const officialArticles = [
-    ...manualArticles,
-    tablighAkbarLiveArticle,
-    ...umsArticles.filter((a) => a.id !== tablighAkbarLiveArticle.id),
-    ...lpcrArticles,
-    ...soloArticles,
-    ...smArticles,
-    ...lensamuArticles,
-  ];
-
-  const payload = {
-    success: true,
-    updatedAt: new Date().toISOString(),
-    articles: officialArticles,
-  };
-
-  // Simpan ke cache memori
-  newsMemoryCache = {
-    data: payload,
-    cachedAt: now,
-  };
+  const payload = await fetchAndBuildNewsPayload(isForceRefresh);
 
   return NextResponse.json(payload, {
     headers: {

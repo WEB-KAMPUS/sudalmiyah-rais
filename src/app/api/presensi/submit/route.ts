@@ -60,7 +60,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const db = await getDbAsync();
+    const db = await getDbAsync({ fresh: true });
     const agendaId = verification.agendaId!;
     const agenda = db.agendas.find((a) => a.id === agendaId);
 

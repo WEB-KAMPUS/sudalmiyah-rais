@@ -61,9 +61,15 @@ function getDbFilePath(): string {
   return path.join(process.cwd(), "data", "masjid_store.json");
 }
 
-// In-memory cache for fast reads
+// In-memory cache for fast reads & concurrent burst deduplication
 let memoryDb: DatabaseSchema | null = null;
 let lastDbMtimeMs = 0;
+let lastFirestoreSyncMs = 0;
+let inflightDbPromise: Promise<DatabaseSchema> | null = null;
+
+const DB_CACHE_TTL_MS = 15_000; // 15 detik fresh memory cache
+const DB_STALE_TTL_MS = 300_000; // 5 menit stale-while-revalidate agar pengunjung tidak menunggu Firestore
+const FIRESTORE_READ_TIMEOUT_MS = 2_800; // Cegah request menggantung > 2.8 detik saat koneksi Firestore lambat
 
 function ensureDbDirectory(targetFilePath: string) {
   try {
@@ -1070,37 +1076,105 @@ export function getDb(): DatabaseSchema {
   }
 }
 
-export async function getDbAsync(): Promise<DatabaseSchema> {
-  if (isFirebaseConfigured()) {
-    try {
-      const snapData = await getFirestoreDoc("masjid_sudalmiyah", "data_store");
-      if (snapData) {
-        const cloudData = ensureDbDefaults(snapData as unknown as DatabaseSchema);
-        memoryDb = cloudData;
-        return cloudData;
-      } else {
-        // First time initialization: seed Firestore with current local data
-        const local = getDb();
-        await setFirestoreDoc(
-          "masjid_sudalmiyah",
-          "data_store",
-          JSON.parse(JSON.stringify(local))
-        );
-        memoryDb = local;
-        return local;
+async function readFirestoreWithTimeout(): Promise<Record<string, unknown> | null> {
+  return Promise.race([
+    getFirestoreDoc("masjid_sudalmiyah", "data_store"),
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error("Firestore read timeout")), FIRESTORE_READ_TIMEOUT_MS)
+    ),
+  ]);
+}
+
+export async function getDbAsync(options?: { fresh?: boolean }): Promise<DatabaseSchema> {
+  const forceFresh = Boolean(options?.fresh);
+  const now = Date.now();
+
+  if (!forceFresh && memoryDb) {
+    const ageMs = now - lastFirestoreSyncMs;
+    if (ageMs < DB_CACHE_TTL_MS) {
+      return memoryDb;
+    }
+    if (ageMs < DB_STALE_TTL_MS) {
+      // Stale-while-revalidate: kembalikan cache RAM instan (<1ms) sambil refresh di background
+      if (!inflightDbPromise) {
+        inflightDbPromise = (async (): Promise<DatabaseSchema> => {
+          try {
+            if (isFirebaseConfigured()) {
+              const snapData = await readFirestoreWithTimeout();
+              if (snapData) {
+                const cloudData = ensureDbDefaults(snapData as unknown as DatabaseSchema);
+                memoryDb = cloudData;
+                lastFirestoreSyncMs = Date.now();
+                return cloudData;
+              }
+            }
+          } catch (err) {
+            console.warn("Notice: Background Firestore refresh warning:", err);
+          }
+          return memoryDb!;
+        })().finally(() => {
+          inflightDbPromise = null;
+        });
       }
-    } catch (err) {
-      console.warn("Notice: Firestore read error, falling back to local file:", err);
+      return memoryDb;
     }
   }
 
-  const db = getDb();
-  memoryDb = db;
-  return db;
+  if (!forceFresh && inflightDbPromise) {
+    return inflightDbPromise;
+  }
+
+  const fetchTask = (async (): Promise<DatabaseSchema> => {
+    if (isFirebaseConfigured()) {
+      try {
+        const snapData = forceFresh
+          ? await getFirestoreDoc("masjid_sudalmiyah", "data_store")
+          : await readFirestoreWithTimeout();
+
+        if (snapData) {
+          const cloudData = ensureDbDefaults(snapData as unknown as DatabaseSchema);
+          memoryDb = cloudData;
+          lastFirestoreSyncMs = Date.now();
+          return cloudData;
+        } else {
+          // First time initialization: seed Firestore with current local data
+          const local = getDb();
+          await setFirestoreDoc(
+            "masjid_sudalmiyah",
+            "data_store",
+            JSON.parse(JSON.stringify(local))
+          );
+          memoryDb = local;
+          lastFirestoreSyncMs = Date.now();
+          return local;
+        }
+      } catch (err) {
+        console.warn("Notice: Firestore read error, falling back to cache/local file:", err);
+        if (!forceFresh && memoryDb) {
+          return memoryDb;
+        }
+      }
+    }
+
+    const db = getDb();
+    memoryDb = db;
+    lastFirestoreSyncMs = Date.now();
+    return db;
+  })();
+
+  if (forceFresh) {
+    return fetchTask;
+  }
+
+  inflightDbPromise = fetchTask.finally(() => {
+    inflightDbPromise = null;
+  });
+  return inflightDbPromise;
 }
 
 export async function saveDb(data: DatabaseSchema): Promise<void> {
   memoryDb = data;
+  lastFirestoreSyncMs = Date.now();
   const targetFile = getDbFilePath();
   try {
     ensureDbDirectory(targetFile);
@@ -1121,6 +1195,7 @@ export async function saveDb(data: DatabaseSchema): Promise<void> {
         JSON.parse(JSON.stringify(data)),
         true
       );
+      lastFirestoreSyncMs = Date.now();
     } catch (err) {
       console.error("Notice: Firestore write error:", err);
       throw err;
@@ -1135,13 +1210,14 @@ export async function saveDbFields(
   fields: Array<keyof DatabaseSchema>,
   payload: Partial<DatabaseSchema>
 ): Promise<void> {
-  const db = await getDbAsync();
+  const db = await getDbAsync({ fresh: true });
   for (const f of fields) {
     if (payload[f] !== undefined) {
       (db as any)[f] = payload[f];
     }
   }
   memoryDb = db;
+  lastFirestoreSyncMs = Date.now();
 
   try {
     const targetFile = getDbFilePath();
@@ -1162,6 +1238,7 @@ export async function saveDbFields(
         }
       }
       await setFirestoreDoc("masjid_sudalmiyah", "data_store", updatePayload, true);
+      lastFirestoreSyncMs = Date.now();
     } catch (err) {
       console.error("Notice: Firestore fields update error:", err);
       throw err;

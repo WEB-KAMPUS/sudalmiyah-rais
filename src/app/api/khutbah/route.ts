@@ -9,10 +9,54 @@ interface KhutbahCacheState {
 }
 
 let memoryKhutbahCache: KhutbahCacheState | null = null;
+let inflightKhutbahRefresh: Promise<KhutbahItem[]> | null = null;
 const KHUTBAH_CACHE_TTL_MS = 60 * 60 * 1000; // 1 jam
 
 export function invalidateKhutbahCache() {
   memoryKhutbahCache = null;
+}
+
+async function fetchAndBuildKhutbahs(forceFreshDb = false): Promise<KhutbahItem[]> {
+  if (inflightKhutbahRefresh) {
+    return inflightKhutbahRefresh;
+  }
+
+  inflightKhutbahRefresh = (async () => {
+    const db = await getDbAsync(forceFreshDb ? { fresh: true } : undefined);
+    const dbKhutbahs = (db.khutbahList || []).filter(
+      (item) => item.isPublished !== false && item.id !== "khutbah-sm-01" && item.id !== "khutbah-sm-02"
+    );
+
+    const scraped = await scrapeSuaraMuhammadiyahKhutbah();
+    const mergedMap = new Map<string, KhutbahItem>();
+
+    for (const item of dbKhutbahs) {
+      mergedMap.set(item.slug || item.id, item);
+    }
+
+    for (const item of scraped) {
+      if (!mergedMap.has(item.slug) && !mergedMap.has(item.id)) {
+        mergedMap.set(item.slug, item);
+      }
+    }
+
+    const khutbahs = Array.from(mergedMap.values()).sort((a, b) => {
+      if (a.source === "TAKMIR_MASJID" && b.source !== "TAKMIR_MASJID") return -1;
+      if (b.source === "TAKMIR_MASJID" && a.source !== "TAKMIR_MASJID") return 1;
+      return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
+    });
+
+    memoryKhutbahCache = {
+      items: khutbahs,
+      cachedAt: Date.now(),
+    };
+
+    return khutbahs;
+  })().finally(() => {
+    inflightKhutbahRefresh = null;
+  });
+
+  return inflightKhutbahRefresh;
 }
 
 function cleanHtml(raw: string): string {
@@ -51,7 +95,7 @@ async function scrapeSuaraMuhammadiyahKhutbah(): Promise<KhutbahItem[]> {
           "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
         Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
       },
-      signal: AbortSignal.timeout(6000),
+      signal: AbortSignal.timeout(2500),
     });
 
     if (!res.ok) {
@@ -123,7 +167,7 @@ async function scrapeSuaraMuhammadiyahKhutbah(): Promise<KhutbahItem[]> {
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
               Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             },
-            signal: AbortSignal.timeout(5000),
+            signal: AbortSignal.timeout(2000),
           });
 
           if (!aRes.ok) return null;
@@ -267,46 +311,13 @@ export async function GET(request: Request) {
     const now = Date.now();
     let khutbahs: KhutbahItem[] = [];
 
-    // Check memory cache
-    if (!forceRefresh && memoryKhutbahCache && now - memoryKhutbahCache.cachedAt < KHUTBAH_CACHE_TTL_MS) {
+    if (!forceRefresh && memoryKhutbahCache) {
       khutbahs = memoryKhutbahCache.items;
+      if (now - memoryKhutbahCache.cachedAt >= KHUTBAH_CACHE_TTL_MS) {
+        void fetchAndBuildKhutbahs(false);
+      }
     } else {
-      // 1. Fetch DB khutbahs (Takmir Admin items, excluding stale dummy seeds)
-      const db = await getDbAsync();
-      const dbKhutbahs = (db.khutbahList || []).filter(
-        (item) => item.isPublished !== false && item.id !== "khutbah-sm-01" && item.id !== "khutbah-sm-02"
-      );
-
-      // 2. Fetch live khutbahs from Suara Muhammadiyah
-      const scraped = await scrapeSuaraMuhammadiyahKhutbah();
-
-      // 3. Merge: If a scraped item is already in DB by slug or title, use DB version
-      const mergedMap = new Map<string, KhutbahItem>();
-
-      // Admin / DB khutbahs have priority
-      for (const item of dbKhutbahs) {
-        mergedMap.set(item.slug || item.id, item);
-      }
-
-      // Add scraped items that are not in DB
-      for (const item of scraped) {
-        if (!mergedMap.has(item.slug) && !mergedMap.has(item.id)) {
-          mergedMap.set(item.slug, item);
-        }
-      }
-
-      khutbahs = Array.from(mergedMap.values()).sort((a, b) => {
-        // Takmir Masjid items or newest first
-        if (a.source === "TAKMIR_MASJID" && b.source !== "TAKMIR_MASJID") return -1;
-        if (b.source === "TAKMIR_MASJID" && a.source !== "TAKMIR_MASJID") return 1;
-        return new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime();
-      });
-
-      // Update cache
-      memoryKhutbahCache = {
-        items: khutbahs,
-        cachedAt: now,
-      };
+      khutbahs = await fetchAndBuildKhutbahs(forceRefresh);
     }
 
     // Specific item lookup

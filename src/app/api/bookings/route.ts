@@ -124,7 +124,7 @@ export async function POST(request: NextRequest) {
     }
 
     const data = parseResult.data;
-    const db = await getDbAsync();
+    const db = await getDbAsync({ fresh: true });
 
     const newBooking: FacilityBooking = {
       id: `bkg-${Date.now().toString(36)}`,

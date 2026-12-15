@@ -1,15 +1,7 @@
 import { initializeApp, getApps, getApp } from "firebase/app";
 import { getFirestore, doc, setDoc, getDoc, deleteDoc } from "firebase/firestore";
-import {
-  ServiceAccount,
-  initializeApp as initializeAdminApp,
-  getApps as getAdminApps,
-  cert,
-} from "firebase-admin/app";
-import {
-  getFirestore as getAdminFirestore,
-  Firestore as AdminFirestore,
-} from "firebase-admin/firestore";
+import type { ServiceAccount } from "firebase-admin/app";
+import type { Firestore as AdminFirestore } from "firebase-admin/firestore";
 
 const ADMIN_APP_NAME = "sudalmiyah-admin";
 
@@ -107,29 +99,48 @@ export function isFirebaseAdminConfigured(): boolean {
   return Boolean(parseServiceAccountFromEnv());
 }
 
-export function getAdminFirestoreDb(): AdminFirestore | null {
+let cachedAdminDb: AdminFirestore | null = null;
+let inflightAdminInit: Promise<AdminFirestore | null> | null = null;
+
+export async function getAdminFirestoreDb(): Promise<AdminFirestore | null> {
+  if (cachedAdminDb) return cachedAdminDb;
   const serviceAccount = parseServiceAccountFromEnv();
   if (!serviceAccount) return null;
 
-  try {
-    const existing = getAdminApps().find((a) => a.name === ADMIN_APP_NAME);
-    const app =
-      existing ||
-      initializeAdminApp(
-        {
-          credential: cert(serviceAccount),
-          projectId:
-            (serviceAccount as { project_id?: string }).project_id ||
-            serviceAccount.projectId ||
-            firebaseConfig.projectId,
-        },
-        ADMIN_APP_NAME
-      );
-    return getAdminFirestore(app);
-  } catch (err) {
-    console.error("Firebase Admin Firestore initialization error:", err);
-    return null;
-  }
+  if (inflightAdminInit) return inflightAdminInit;
+
+  inflightAdminInit = (async (): Promise<AdminFirestore | null> => {
+    try {
+      const [{ initializeApp: initializeAdminApp, getApps: getAdminApps, cert }, { getFirestore: getAdminFirestore }] =
+        await Promise.all([
+          import("firebase-admin/app"),
+          import("firebase-admin/firestore"),
+        ]);
+
+      const existing = getAdminApps().find((a) => a.name === ADMIN_APP_NAME);
+      const app =
+        existing ||
+        initializeAdminApp(
+          {
+            credential: cert(serviceAccount),
+            projectId:
+              (serviceAccount as { project_id?: string }).project_id ||
+              serviceAccount.projectId ||
+              firebaseConfig.projectId,
+          },
+          ADMIN_APP_NAME
+        );
+      cachedAdminDb = getAdminFirestore(app);
+      return cachedAdminDb;
+    } catch (err) {
+      console.error("Firebase Admin Firestore initialization error:", err);
+      return null;
+    } finally {
+      inflightAdminInit = null;
+    }
+  })();
+
+  return inflightAdminInit;
 }
 
 export function isFirebaseConfigured(): boolean {
@@ -166,7 +177,7 @@ export async function getFirestoreDoc(
   collectionName: string,
   docId: string
 ): Promise<Record<string, unknown> | null> {
-  const adminDb = getAdminFirestoreDb();
+  const adminDb = await getAdminFirestoreDb();
   if (adminDb) {
     const snap = await adminDb.collection(collectionName).doc(docId).get();
     return snap.exists ? ((snap.data() as Record<string, unknown>) || null) : null;
@@ -184,7 +195,7 @@ export async function setFirestoreDoc(
   data: Record<string, unknown>,
   merge = false
 ): Promise<void> {
-  const adminDb = getAdminFirestoreDb();
+  const adminDb = await getAdminFirestoreDb();
   if (adminDb) {
     await adminDb.collection(collectionName).doc(docId).set(data, { merge });
     return;
@@ -201,7 +212,7 @@ export async function deleteFirestoreDoc(
   collectionName: string,
   docId: string
 ): Promise<void> {
-  const adminDb = getAdminFirestoreDb();
+  const adminDb = await getAdminFirestoreDb();
   if (adminDb) {
     await adminDb.collection(collectionName).doc(docId).delete();
     return;
@@ -210,6 +221,54 @@ export async function deleteFirestoreDoc(
   const clientDb = getFirestoreDb();
   if (!clientDb) return;
   await deleteDoc(doc(clientDb, collectionName, docId));
+}
+
+interface CachedMediaEntry {
+  data: Buffer;
+  contentType: string;
+  filename: string;
+}
+
+const MAX_MEDIA_CACHE_ITEMS = 50;
+const MAX_MEDIA_CACHE_BYTES = 25 * 1024 * 1024; // 25 MB RAM cap
+const MEDIA_READ_TIMEOUT_MS = 4_000;
+
+const mediaMemoryCache = new Map<string, CachedMediaEntry>();
+const inflightMediaRequests = new Map<string, Promise<CachedMediaEntry | null>>();
+let mediaCacheTotalBytes = 0;
+
+function setMediaCacheEntry(id: string, entry: CachedMediaEntry): void {
+  if (entry.data.length > 5 * 1024 * 1024) return; // Don't cache >5MB blobs in RAM
+  const existing = mediaMemoryCache.get(id);
+  if (existing) {
+    mediaCacheTotalBytes -= existing.data.length;
+    mediaMemoryCache.delete(id);
+  }
+  while (
+    mediaMemoryCache.size >= MAX_MEDIA_CACHE_ITEMS ||
+    mediaCacheTotalBytes + entry.data.length > MAX_MEDIA_CACHE_BYTES
+  ) {
+    const oldestKey = mediaMemoryCache.keys().next().value;
+    if (!oldestKey) break;
+    const oldestVal = mediaMemoryCache.get(oldestKey);
+    if (oldestVal) mediaCacheTotalBytes -= oldestVal.data.length;
+    mediaMemoryCache.delete(oldestKey);
+  }
+  mediaMemoryCache.set(id, entry);
+  mediaCacheTotalBytes += entry.data.length;
+}
+
+async function getFirestoreDocWithTimeout(
+  collectionName: string,
+  docId: string,
+  timeoutMs = MEDIA_READ_TIMEOUT_MS
+): Promise<Record<string, unknown> | null> {
+  return Promise.race([
+    getFirestoreDoc(collectionName, docId),
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error(`Firestore read timeout (${collectionName}/${docId})`)), timeoutMs)
+    ),
+  ]);
 }
 
 /**
@@ -255,51 +314,77 @@ export async function uploadMediaToFirebase(
       createdAt: new Date().toISOString(),
     });
 
-    for (let i = 0; i < totalChunks; i++) {
-      const chunkStr = fullBase64.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE);
-      await setFirestoreDoc("media_store", `${id}_c${i}`, { chunk: chunkStr });
-    }
+    const chunkIndices = Array.from({ length: totalChunks }, (_, i) => i);
+    await Promise.all(
+      chunkIndices.map((i) =>
+        setFirestoreDoc("media_store", `${id}_c${i}`, {
+          chunk: fullBase64.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE),
+        })
+      )
+    );
   }
 
+  setMediaCacheEntry(id, { data: buffer, contentType, filename });
   return `/api/media/${id}`;
 }
 
 /**
  * Retrieves media file from Firebase Firestore media_store collection.
- * Handles both single-doc and chunked media.
+ * Handles both single-doc and chunked media with LRU RAM cache and parallel chunk reads.
  */
 export async function getMediaFromFirebase(
   id: string
-): Promise<{ data: Buffer; contentType: string; filename: string } | null> {
+): Promise<CachedMediaEntry | null> {
   if (!isFirebaseConfigured()) return null;
 
-  try {
-    const data = await getFirestoreDoc("media_store", id);
-    if (!data) return null;
-
-    let base64 = typeof data.base64 === "string" ? data.base64 : "";
-    if (data.isChunked && typeof data.totalChunks === "number") {
-      const chunks: string[] = [];
-      for (let i = 0; i < data.totalChunks; i++) {
-        const chunkData = await getFirestoreDoc("media_store", `${id}_c${i}`);
-        if (chunkData && typeof chunkData.chunk === "string") {
-          chunks.push(chunkData.chunk);
-        }
-      }
-      base64 = chunks.join("");
-    }
-
-    if (!base64) return null;
-
-    return {
-      data: Buffer.from(base64, "base64"),
-      contentType: (typeof data.contentType === "string" && data.contentType) || "image/jpeg",
-      filename: (typeof data.filename === "string" && data.filename) || "file",
-    };
-  } catch (err) {
-    console.error("Error retrieving media from Firebase:", err);
-    return null;
+  const cached = mediaMemoryCache.get(id);
+  if (cached) {
+    // Refresh LRU order
+    mediaMemoryCache.delete(id);
+    mediaMemoryCache.set(id, cached);
+    return cached;
   }
+
+  const existingInflight = inflightMediaRequests.get(id);
+  if (existingInflight) {
+    return existingInflight;
+  }
+
+  const fetchPromise = (async (): Promise<CachedMediaEntry | null> => {
+    try {
+      const data = await getFirestoreDocWithTimeout("media_store", id);
+      if (!data) return null;
+
+      let base64 = typeof data.base64 === "string" ? data.base64 : "";
+      if (data.isChunked && typeof data.totalChunks === "number") {
+        const chunkIndices = Array.from({ length: data.totalChunks }, (_, i) => i);
+        const chunkDocs = await Promise.all(
+          chunkIndices.map((i) => getFirestoreDocWithTimeout("media_store", `${id}_c${i}`))
+        );
+        base64 = chunkDocs
+          .map((chunkData) => (chunkData && typeof chunkData.chunk === "string" ? chunkData.chunk : ""))
+          .join("");
+      }
+
+      if (!base64) return null;
+
+      const entry: CachedMediaEntry = {
+        data: Buffer.from(base64, "base64"),
+        contentType: (typeof data.contentType === "string" && data.contentType) || "image/jpeg",
+        filename: (typeof data.filename === "string" && data.filename) || "file",
+      };
+      setMediaCacheEntry(id, entry);
+      return entry;
+    } catch (err) {
+      console.error("Error retrieving media from Firebase:", err);
+      return null;
+    }
+  })().finally(() => {
+    inflightMediaRequests.delete(id);
+  });
+
+  inflightMediaRequests.set(id, fetchPromise);
+  return fetchPromise;
 }
 
 /**
@@ -314,6 +399,12 @@ export async function deleteMediaFromFirebase(idOrUrl: string): Promise<void> {
       ? idOrUrl.replace("/api/media/", "").trim()
       : idOrUrl.trim();
     if (!id) return;
+
+    const cached = mediaMemoryCache.get(id);
+    if (cached) {
+      mediaCacheTotalBytes -= cached.data.length;
+      mediaMemoryCache.delete(id);
+    }
 
     const data = await getFirestoreDoc("media_store", id);
     if (data?.isChunked && typeof data.totalChunks === "number") {

@@ -22,6 +22,7 @@ export async function GET(
     headers: {
       "Content-Type": media.contentType,
       "Cache-Control": "public, max-age=31536000, immutable",
+      "CDN-Cache-Control": "public, max-age=31536000, immutable",
     },
   });
 }
