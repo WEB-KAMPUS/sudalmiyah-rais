@@ -434,3 +434,31 @@ export interface InfaqHadith {
   createdAt?: string;
   updatedAt?: string;
 }
+
+export interface TakmirStructureSection {
+  roleTitle: string;
+  leaderLabel?: string;
+  leaderName?: string;
+  members?: string[];
+}
+
+export interface TakmirDecree {
+  id: string;
+  mosqueId: string;
+  mosqueName: string;
+  title: string;
+  docNumber: string;
+  period: string;
+  issuer: string;
+  date: string;
+  category: string;
+  description: string;
+  fileUrl?: string;
+  fileName?: string;
+  fileSize?: string;
+  isFeatured?: boolean;
+  isPublished?: boolean;
+  sections?: TakmirStructureSection[];
+  createdAt: string;
+  updatedAt?: string;
+}

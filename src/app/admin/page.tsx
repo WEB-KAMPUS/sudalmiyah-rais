@@ -83,6 +83,8 @@ import {
   FinancialRecord,
   FinancialCategory,
   TransactionType,
+  TakmirDecree,
+  TakmirStructureSection,
 } from "@/lib/types";
 import { normalizeImageUrl } from "@/lib/utils";
 import { getHijriDate } from "@/lib/prayer-times";
@@ -132,6 +134,7 @@ const ADMIN_TABS = [
   { id: "FEEDBACK", label: "Kotak Saran & Aspirasi", shortLabel: "Kotak Saran", icon: MessageSquare },
   { id: "POPUP_BANNER", label: "Pop-up Banner Beranda", shortLabel: "Pop-up Banner", icon: Sparkles },
   { id: "DOCUMENTS", label: "Pustaka & Dokumen", shortLabel: "Pustaka Dokumen", icon: BookOpen },
+  { id: "SK_TAKMIR", label: "SK & Susunan Takmir", shortLabel: "SK Takmir", icon: ShieldCheck },
   { id: "BERITA_MASJID", label: "Warta & Berita Masjid", shortLabel: "Warta Berita", icon: Newspaper },
   { id: "KHUTBAH", label: "Naskah Khutbah", shortLabel: "Khutbah", icon: ScrollText },
   { id: "MUTIARA_HADITS", label: "Mutiara Al-Qur'an & Hadits", shortLabel: "Al-Qur'an & Hadits", icon: Quote },
@@ -202,7 +205,7 @@ async function compressImageForUpload(
 export default function AdminDashboardPage() {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<
-    "AGENDAS" | "PETUGAS_JUMAT" | "QRIS_INFAQ" | "REKENING_MASJID" | "KEUANGAN_MASJID" | "REGISTRATIONS" | "ABSENSI_SHALAT" | "FEEDBACK" | "POPUP_BANNER" | "DOCUMENTS" | "BERITA_MASJID" | "KHUTBAH" | "MUTIARA_HADITS"
+    "AGENDAS" | "PETUGAS_JUMAT" | "QRIS_INFAQ" | "REKENING_MASJID" | "KEUANGAN_MASJID" | "REGISTRATIONS" | "ABSENSI_SHALAT" | "FEEDBACK" | "POPUP_BANNER" | "DOCUMENTS" | "SK_TAKMIR" | "BERITA_MASJID" | "KHUTBAH" | "MUTIARA_HADITS"
   >("AGENDAS");
 
   const tabsContainerRef = useRef<HTMLDivElement>(null);
@@ -911,9 +914,60 @@ export default function AdminDashboardPage() {
     order: 1,
   });
 
+  // SK & Susunan Takmir Masjid State
+  const [takmirSkList, setTakmirSkList] = useState<TakmirDecree[]>([]);
+  const [loadingTakmirSk, setLoadingTakmirSk] = useState(false);
+  const [takmirSkFilterMosque, setTakmirSkFilterMosque] = useState("ALL");
+  const [isTakmirSkModalOpen, setIsTakmirSkModalOpen] = useState(false);
+  const [editingTakmirSkId, setEditingTakmirSkId] = useState<string | null>(null);
+  const [uploadingTakmirSkFile, setUploadingTakmirSkFile] = useState(false);
+  const [savingTakmirSk, setSavingTakmirSk] = useState(false);
+  const [takmirSkForm, setTakmirSkForm] = useState<{
+    mosqueId: string;
+    mosqueName: string;
+    title: string;
+    docNumber: string;
+    period: string;
+    issuer: string;
+    date: string;
+    category: string;
+    description: string;
+    fileUrl: string;
+    fileName: string;
+    fileSize: string;
+    isFeatured: boolean;
+    isPublished: boolean;
+    sections: Array<{
+      roleTitle: string;
+      leaderLabel: string;
+      leaderName: string;
+      membersText: string;
+    }>;
+  }>({
+    mosqueId: "fadhlurrahman",
+    mosqueName: "Masjid Fadhlurrahman",
+    title: "",
+    docNumber: "",
+    period: "2026 - 2031",
+    issuer: "LPCR-PM / Rektor Universitas Muhammadiyah Surakarta",
+    date: "",
+    category: "SK Takmir & Susunan Pengurus",
+    description: "",
+    fileUrl: "",
+    fileName: "",
+    fileSize: "",
+    isFeatured: false,
+    isPublished: true,
+    sections: [
+      { roleTitle: "Dewan Pembina / Penasihat", leaderLabel: "Ketua", leaderName: "", membersText: "" },
+      { roleTitle: "Pengurus Harian Takmir", leaderLabel: "Ketua Takmir", leaderName: "", membersText: "" },
+      { roleTitle: "Bidang & Anggota Takmir", leaderLabel: "Koordinator", leaderName: "", membersText: "" },
+    ],
+  });
+
   const loadData = async () => {
     try {
-      const [statsRes, agendaRes, fridayRes, qrisRes, popupRes, docRes, statusRes, newsRes, khutbahRes, hadithRes, bankRes, financeRes] = await Promise.all([
+      const [statsRes, agendaRes, fridayRes, qrisRes, popupRes, docRes, statusRes, newsRes, khutbahRes, hadithRes, bankRes, financeRes, takmirSkRes] = await Promise.all([
         fetch("/api/admin/stats"),
         fetch(`/api/agendas?t=${Date.now()}`, { cache: "no-store" }),
         fetch("/api/friday-schedule"),
@@ -926,6 +980,7 @@ export default function AdminDashboardPage() {
         fetch(`/api/admin/infaq-hadiths?t=${Date.now()}`, { cache: "no-store" }),
         fetch(`/api/mosque-bank-accounts?t=${Date.now()}`, { cache: "no-store" }),
         fetch(`/api/admin/finances?t=${Date.now()}`, { cache: "no-store" }),
+        fetch(`/api/admin/takmir-sk?t=${Date.now()}`, { cache: "no-store" }),
       ]);
 
       if (statusRes.ok) {
@@ -1047,6 +1102,10 @@ export default function AdminDashboardPage() {
       if (financeRes && financeRes.ok) {
         const financeJson = await financeRes.json();
         setFinanceRecords(financeJson.records || []);
+      }
+      if (takmirSkRes && takmirSkRes.ok) {
+        const takmirSkJson = await takmirSkRes.json();
+        setTakmirSkList(takmirSkJson.decrees || []);
       }
     } catch (e) {
       console.error(e);
@@ -2800,6 +2859,210 @@ Ma'asyiral Muslimin Jamaah Shalat Jumat yang Dirahmati Allah,
     }
   };
 
+  // SK & Susunan Takmir Management Handlers
+  const loadTakmirSkList = async () => {
+    setLoadingTakmirSk(true);
+    try {
+      const res = await fetch(`/api/admin/takmir-sk?t=${Date.now()}`, { cache: "no-store" });
+      if (res.ok) {
+        const data = await res.json();
+        setTakmirSkList(data.decrees || []);
+      }
+    } catch (err) {
+      console.error("Error loading takmir SK list:", err);
+    } finally {
+      setLoadingTakmirSk(false);
+    }
+  };
+
+  const handleOpenAddTakmirSk = () => {
+    setEditingTakmirSkId(null);
+    setTakmirSkForm({
+      mosqueId: "fadhlurrahman",
+      mosqueName: "Masjid Fadhlurrahman",
+      title: "SK Penetapan Takmir Masjid Fadhlurrahman Periode 2026-2031",
+      docNumber: "",
+      period: "2026 - 2031",
+      issuer: "LPCR-PM / Rektor Universitas Muhammadiyah Surakarta",
+      date: new Date().toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" }),
+      category: "SK Takmir & Susunan Pengurus",
+      description: "",
+      fileUrl: "",
+      fileName: "",
+      fileSize: "",
+      isFeatured: false,
+      isPublished: true,
+      sections: [
+        { roleTitle: "Dewan Pembina / Penasihat", leaderLabel: "Ketua", leaderName: "", membersText: "" },
+        { roleTitle: "Pengurus Harian Takmir", leaderLabel: "Ketua Takmir", leaderName: "", membersText: "" },
+        { roleTitle: "Bidang & Anggota Takmir", leaderLabel: "Koordinator", leaderName: "", membersText: "" },
+      ],
+    });
+    setIsTakmirSkModalOpen(true);
+  };
+
+  const handleOpenEditTakmirSk = (sk: TakmirDecree) => {
+    setEditingTakmirSkId(sk.id);
+    const mappedSections =
+      Array.isArray(sk.sections) && sk.sections.length > 0
+        ? sk.sections.map((sec) => ({
+            roleTitle: sec.roleTitle || "",
+            leaderLabel: sec.leaderLabel || "Ketua",
+            leaderName: sec.leaderName || "",
+            membersText: Array.isArray(sec.members) ? sec.members.join("\n") : "",
+          }))
+        : [
+            { roleTitle: "Dewan Pembina / Penasihat", leaderLabel: "Ketua", leaderName: "", membersText: "" },
+            { roleTitle: "Pengurus Harian Takmir", leaderLabel: "Ketua Takmir", leaderName: "", membersText: "" },
+          ];
+    setTakmirSkForm({
+      mosqueId: sk.mosqueId || "sudalmiyah",
+      mosqueName: sk.mosqueName || "Masjid Hj. Sudalmiyah Rais",
+      title: sk.title || "",
+      docNumber: sk.docNumber || "",
+      period: sk.period || "2026 - 2031",
+      issuer: sk.issuer || "",
+      date: sk.date || "",
+      category: sk.category || "SK Takmir & Susunan Pengurus",
+      description: sk.description || "",
+      fileUrl: sk.fileUrl || "",
+      fileName: sk.fileName || "",
+      fileSize: sk.fileSize || "",
+      isFeatured: Boolean(sk.isFeatured),
+      isPublished: sk.isPublished !== false,
+      sections: mappedSections,
+    });
+    setIsTakmirSkModalOpen(true);
+  };
+
+  const handleTakmirSkFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setUploadingTakmirSkFile(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("folder", "documents");
+
+      const res = await fetch("/api/admin/upload", {
+        method: "POST",
+        body: fd,
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Gagal mengunggah berkas SK.");
+
+      const sizeKb = file.size / 1024;
+      const sizeStr = sizeKb >= 1024 ? `${(sizeKb / 1024).toFixed(1)} MB` : `${Math.round(sizeKb)} KB`;
+
+      setTakmirSkForm((prev) => ({
+        ...prev,
+        fileUrl: data.url,
+        fileName: file.name,
+        fileSize: sizeStr,
+      }));
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : "Gagal mengunggah berkas SK.");
+    } finally {
+      setUploadingTakmirSkFile(false);
+    }
+  };
+
+  const handleSaveTakmirSk = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!takmirSkForm.title.trim()) {
+      alert("Judul SK Takmir wajib diisi.");
+      return;
+    }
+    if (!takmirSkForm.docNumber.trim()) {
+      alert("Nomor SK wajib diisi.");
+      return;
+    }
+
+    setSavingTakmirSk(true);
+    setIsPublishingProcessing(editingTakmirSkId ? "Memperbarui SK & Susunan Takmir" : "Menyimpan SK & Susunan Takmir");
+
+    try {
+      const formattedSections: TakmirStructureSection[] = takmirSkForm.sections
+        .map((s) => ({
+          roleTitle: s.roleTitle.trim(),
+          leaderLabel: s.leaderLabel.trim() || "Ketua",
+          leaderName: s.leaderName.trim() || undefined,
+          members: s.membersText
+            .split(/[\n,]+/)
+            .map((m) => m.trim())
+            .filter(Boolean),
+        }))
+        .filter((s) => s.roleTitle && (s.leaderName || s.members.length > 0));
+
+      const payload = {
+        mosqueId: takmirSkForm.mosqueId,
+        mosqueName: takmirSkForm.mosqueName,
+        title: takmirSkForm.title.trim(),
+        docNumber: takmirSkForm.docNumber.trim(),
+        period: takmirSkForm.period.trim(),
+        issuer: takmirSkForm.issuer.trim(),
+        date: takmirSkForm.date.trim(),
+        category: takmirSkForm.category.trim(),
+        description: takmirSkForm.description.trim(),
+        fileUrl: takmirSkForm.fileUrl.trim(),
+        fileName: takmirSkForm.fileName.trim(),
+        fileSize: takmirSkForm.fileSize.trim(),
+        isFeatured: takmirSkForm.isFeatured,
+        isPublished: takmirSkForm.isPublished,
+        sections: formattedSections,
+      };
+
+      const res = await fetch("/api/admin/takmir-sk", {
+        method: editingTakmirSkId ? "PUT" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(editingTakmirSkId ? { id: editingTakmirSkId, ...payload } : payload),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Gagal menyimpan SK Takmir.");
+
+      setIsTakmirSkModalOpen(false);
+      triggerPublishNotification(
+        editingTakmirSkId ? "SK Takmir Diperbarui" : "SK Takmir Diterbitkan",
+        `SK "${takmirSkForm.title.slice(0, 45)}" (${takmirSkForm.mosqueName}) kini tayang di halaman Sejarah.`
+      );
+      await loadTakmirSkList();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : "Gagal menyimpan SK Takmir.");
+    } finally {
+      setSavingTakmirSk(false);
+      setIsPublishingProcessing(null);
+    }
+  };
+
+  const handleToggleTakmirSkPublish = async (sk: TakmirDecree) => {
+    try {
+      const res = await fetch("/api/admin/takmir-sk", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: sk.id, isPublished: sk.isPublished === false }),
+      });
+      if (!res.ok) throw new Error("Gagal mengubah status tayang SK.");
+      await loadTakmirSkList();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : "Gagal mengubah status tayang SK.");
+    }
+  };
+
+  const handleDeleteTakmirSk = async (id: string, title: string) => {
+    if (!confirm(`Apakah Anda yakin ingin menghapus SK "${title}"?`)) return;
+    try {
+      const res = await fetch(`/api/admin/takmir-sk?id=${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Gagal menghapus SK Takmir.");
+      await loadTakmirSkList();
+    } catch (err: unknown) {
+      alert(err instanceof Error ? err.message : "Gagal menghapus SK Takmir.");
+    }
+  };
+
   const handleDeleteHadith = async (id: number, theme: string) => {
     if (!confirm(`Apakah Anda yakin ingin menghapus mutiara hadits "${theme}"?`)) return;
     try {
@@ -3096,6 +3359,8 @@ Ma'asyiral Muslimin Jamaah Shalat Jumat yang Dirahmati Allah,
                   ? `${hadithList.length} Hadits`
                   : activeTab === "DOCUMENTS"
                   ? `${documents.length} Dokumen`
+                  : activeTab === "SK_TAKMIR"
+                  ? `${takmirSkList.length} SK Takmir`
                   : activeTab === "REGISTRATIONS"
                   ? `${registrations.length} Presensi`
                   : "Aktif"}
@@ -7564,6 +7829,209 @@ Ma'asyiral Muslimin Jamaah Shalat Jumat yang Dirahmati Allah,
             </div>
           );
         })()}
+
+        {/* Tab 12: SK & SUSUNAN TAKMIR MASJID */}
+        {activeTab === "SK_TAKMIR" && (
+          <div className="space-y-6 animate-fade-in">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-6 rounded-3xl border border-stone-200 shadow-xs">
+              <div className="flex items-center gap-3">
+                <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
+                  <ShieldCheck className="w-6 h-6" />
+                </div>
+                <div>
+                  <h3 className="text-lg font-bold text-stone-900 font-serif">
+                    Kelola SK &amp; Susunan Takmir Masjid Kampus
+                  </h3>
+                  <p className="text-xs text-stone-500">
+                    Unggah file PDF Surat Keputusan (SK) dan/atau susunan pengurus takmir masing-masing masjid agar langsung tampil di halaman Sejarah.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto w-full sm:w-auto">
+                <Link
+                  href="/sejarah#sk-takmir"
+                  target="_blank"
+                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-full border border-stone-200 hover:bg-stone-50 text-stone-700 text-xs font-semibold transition-colors active:scale-95 cursor-pointer"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Lihat di Web</span>
+                </Link>
+                <button
+                  type="button"
+                  onClick={handleOpenAddTakmirSk}
+                  className="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-full bg-[#003B73] hover:bg-[#002855] text-white text-xs font-bold transition-all shadow-md shadow-[#003B73]/20 active:scale-95 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>Tambah SK / Susunan Takmir</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Filter per Masjid */}
+            <div className="bg-white rounded-3xl border border-stone-200 shadow-xs p-5 sm:p-6 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-stone-100">
+                <div className="flex items-center gap-2">
+                  <h4 className="text-sm font-bold text-stone-900 font-serif">
+                    Arsip SK &amp; Susunan Takmir ({takmirSkList.length})
+                  </h4>
+                  <span className="text-[11px] text-stone-400">
+                    ({takmirSkList.filter((item) => item.isPublished !== false).length} Tayang)
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={takmirSkFilterMosque}
+                    onChange={(e) => setTakmirSkFilterMosque(e.target.value)}
+                    className="px-3 py-1.5 rounded-xl border border-stone-200 text-xs text-stone-800 bg-stone-50 focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#003B73]"
+                  >
+                    <option value="ALL">Semua Masjid UMS</option>
+                    {ADMIN_MOSQUES.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                    <option value="umum">Jejaring 6 Masjid Kampus UMS</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={loadTakmirSkList}
+                    disabled={loadingTakmirSk}
+                    className="inline-flex items-center gap-1 text-xs text-stone-500 hover:text-stone-800 font-medium cursor-pointer shrink-0"
+                  >
+                    <RotateCcw className={`w-3.5 h-3.5 ${loadingTakmirSk ? "animate-spin" : ""}`} />
+                    <span>Segarkan</span>
+                  </button>
+                </div>
+              </div>
+
+              {(() => {
+                const filteredSk = takmirSkList.filter((item) =>
+                  takmirSkFilterMosque === "ALL" ? true : item.mosqueId === takmirSkFilterMosque
+                );
+
+                if (filteredSk.length === 0) {
+                  return (
+                    <div className="py-12 text-center text-stone-400 space-y-2">
+                      <ShieldCheck className="w-10 h-10 mx-auto text-stone-300" />
+                      <p className="text-xs">
+                        Belum ada SK Takmir yang ditambahkan untuk pilihan masjid ini.
+                      </p>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="grid grid-cols-1 gap-4">
+                    {filteredSk.map((sk) => (
+                      <div
+                        key={sk.id}
+                        className="p-5 rounded-2xl border border-stone-200 hover:border-stone-300 bg-stone-50/60 hover:bg-white transition-all flex flex-col md:flex-row md:items-start justify-between gap-4"
+                      >
+                        <div className="flex-1 space-y-2 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="px-2.5 py-0.5 rounded-full bg-[#003B73] text-white text-[10px] font-bold">
+                              {sk.mosqueName}
+                            </span>
+                            {sk.isFeatured && (
+                              <span className="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-bold">
+                                Highlight Utama
+                              </span>
+                            )}
+                            <span
+                              className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold ${
+                                sk.isPublished !== false
+                                  ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
+                                  : "bg-stone-200 text-stone-600 border border-stone-300"
+                              }`}
+                            >
+                              {sk.isPublished !== false ? "Tayang di Sejarah" : "Disembunyikan"}
+                            </span>
+                            {sk.period && (
+                              <span className="px-2 py-0.5 rounded-full bg-white text-stone-700 border border-stone-200 text-[10px] font-mono font-semibold">
+                                Periode {sk.period}
+                              </span>
+                            )}
+                          </div>
+
+                          <div>
+                            <h5 className="text-sm sm:text-base font-bold text-stone-900 font-serif leading-snug">
+                              {sk.title}
+                            </h5>
+                            <p className="text-xs font-mono font-semibold text-[#B58A1E] mt-0.5">
+                              {sk.docNumber} {sk.date ? `• ${sk.date}` : ""}
+                            </p>
+                          </div>
+
+                          {sk.description && (
+                            <p className="text-xs text-stone-600 leading-relaxed line-clamp-2">
+                              {sk.description}
+                            </p>
+                          )}
+
+                          {Array.isArray(sk.sections) && sk.sections.length > 0 && (
+                            <div className="pt-1 flex flex-wrap gap-2 text-[11px] text-stone-600">
+                              {sk.sections.map((sec, idx) => (
+                                <span
+                                  key={idx}
+                                  className="px-2.5 py-1 rounded-lg bg-white border border-stone-200"
+                                >
+                                  <strong>{sec.roleTitle}:</strong>{" "}
+                                  {sec.leaderName || `${sec.members?.length || 0} anggota`}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+
+                          {sk.fileUrl && (
+                            <div className="pt-1">
+                              <a
+                                href={sk.fileUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[#003B73] hover:underline"
+                              >
+                                <FileText className="w-3.5 h-3.5" />
+                                <span>Berkas terlampir: {sk.fileName || "Lihat SK"}</span>
+                              </a>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap md:flex-col items-center md:items-end gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenEditTakmirSk(sk)}
+                            className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl bg-white border border-stone-300 hover:border-[#003B73] text-stone-700 hover:text-[#003B73] text-xs font-semibold cursor-pointer"
+                          >
+                            <Edit2 className="w-3.5 h-3.5" />
+                            <span>Edit</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleTakmirSkPublish(sk)}
+                            className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl bg-white border border-stone-300 hover:border-amber-500 text-stone-700 hover:text-amber-700 text-xs font-semibold cursor-pointer"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            <span>{sk.isPublished !== false ? "Sembunyikan" : "Tayangkan"}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteTakmirSk(sk.id, sk.title)}
+                            className="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl bg-rose-50 border border-rose-200 hover:bg-rose-100 text-rose-700 text-xs font-semibold cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Hapus</span>
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
+            </div>
+          </div>
+        )}
       </main>
 
       {/* Modal Responding to Feedback */}
@@ -8827,6 +9295,368 @@ Ma'asyiral Muslimin Jamaah Shalat Jumat yang Dirahmati Allah,
                   className="px-6 py-2.5 rounded-full bg-[#003B73] hover:bg-[#002855] text-white text-xs font-bold transition-all shadow-md shadow-[#003B73]/20 disabled:opacity-50 cursor-pointer"
                 >
                   {savingHadith ? "Menyimpan..." : editingHadithId ? "Perbarui Al-Qur'an/Hadits" : "Simpan Al-Qur'an/Hadits"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Tambah / Edit SK & Susunan Takmir Masjid */}
+      {isTakmirSkModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm animate-fade-in overflow-y-auto">
+          <div className="relative w-full max-w-3xl bg-white border border-stone-200 rounded-3xl shadow-2xl p-5 sm:p-8 my-auto overflow-y-auto max-h-[92vh]">
+            <div className="flex items-center justify-between pb-4 mb-4 border-b border-stone-200">
+              <div>
+                <h3 className="text-lg font-bold text-stone-900 font-serif">
+                  {editingTakmirSkId ? "Edit SK & Susunan Takmir Masjid" : "Tambah SK & Susunan Takmir Baru"}
+                </h3>
+                <p className="text-xs text-stone-500 mt-0.5">
+                  Lampirkan berkas SK PDF/foto dan/atau susunan pengurus takmir masjid untuk ditampilkan di halaman Sejarah.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsTakmirSkModalOpen(false)}
+                className="w-8 h-8 rounded-full bg-stone-100 hover:bg-stone-200 text-stone-600 flex items-center justify-center cursor-pointer transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveTakmirSk} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-stone-700 mb-1">
+                    Pilih Masjid *
+                  </label>
+                  <select
+                    value={takmirSkForm.mosqueId}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const found = ADMIN_MOSQUES.find((m) => m.id === val);
+                      const nextName = found ? found.name : "Jejaring 6 Masjid Kampus UMS";
+                      setTakmirSkForm((prev) => ({
+                        ...prev,
+                        mosqueId: val,
+                        mosqueName: nextName,
+                        title:
+                          !editingTakmirSkId &&
+                          (!prev.title || prev.title.startsWith("SK Penetapan Takmir "))
+                            ? `SK Penetapan Takmir ${nextName} Periode ${prev.period || "2026-2031"}`
+                            : prev.title,
+                      }));
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-stone-300 text-stone-900 text-xs focus:ring-2 focus:ring-[#003B73]"
+                  >
+                    {ADMIN_MOSQUES.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                    <option value="umum">Jejaring 6 Masjid Kampus UMS</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-stone-700 mb-1">
+                    Periode Kepengurusan
+                  </label>
+                  <input
+                    type="text"
+                    value={takmirSkForm.period}
+                    onChange={(e) => setTakmirSkForm({ ...takmirSkForm, period: e.target.value })}
+                    placeholder="Contoh: 2026 - 2031"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-stone-300 text-stone-900 text-xs focus:ring-2 focus:ring-[#003B73]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-stone-700 mb-1">
+                  Judul SK / Dokumen Kepengurusan *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={takmirSkForm.title}
+                  onChange={(e) => setTakmirSkForm({ ...takmirSkForm, title: e.target.value })}
+                  placeholder="Contoh: SK Penetapan Takmir Masjid Fadhlurrahman Periode 2026-2031"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-stone-300 text-stone-900 text-xs focus:ring-2 focus:ring-[#003B73]"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-stone-700 mb-1">
+                    Nomor SK / Ketetapan *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={takmirSkForm.docNumber}
+                    onChange={(e) => setTakmirSkForm({ ...takmirSkForm, docNumber: e.target.value })}
+                    placeholder="Contoh: SK No. 12/KEP/UMS/2026"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-stone-300 text-stone-900 text-xs focus:ring-2 focus:ring-[#003B73]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-stone-700 mb-1">
+                    Tanggal Ditetapkan
+                  </label>
+                  <input
+                    type="text"
+                    value={takmirSkForm.date}
+                    onChange={(e) => setTakmirSkForm({ ...takmirSkForm, date: e.target.value })}
+                    placeholder="Contoh: 4 Agustus 2026"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-stone-300 text-stone-900 text-xs focus:ring-2 focus:ring-[#003B73]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-xs font-bold text-stone-700 mb-1">
+                    Penerbit / Pejabat Penandatangan
+                  </label>
+                  <input
+                    type="text"
+                    value={takmirSkForm.issuer}
+                    onChange={(e) => setTakmirSkForm({ ...takmirSkForm, issuer: e.target.value })}
+                    placeholder="Contoh: Rektor UMS / LPCR-PM"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-stone-300 text-stone-900 text-xs focus:ring-2 focus:ring-[#003B73]"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-stone-700 mb-1">
+                    Kategori Label
+                  </label>
+                  <input
+                    type="text"
+                    value={takmirSkForm.category}
+                    onChange={(e) => setTakmirSkForm({ ...takmirSkForm, category: e.target.value })}
+                    placeholder="SK Takmir & Susunan Pengurus"
+                    className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-stone-300 text-stone-900 text-xs focus:ring-2 focus:ring-[#003B73]"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-stone-700 mb-1">
+                  Deskripsi / Ringkasan SK (Opsional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={takmirSkForm.description}
+                  onChange={(e) => setTakmirSkForm({ ...takmirSkForm, description: e.target.value })}
+                  placeholder="Keterangan singkat mengenai penetapan takmir masjid ini..."
+                  className="w-full p-3 rounded-xl bg-white border border-stone-300 text-stone-900 text-xs leading-relaxed focus:ring-2 focus:ring-[#003B73]"
+                />
+              </div>
+
+              {/* Upload Berkas SK (PDF / Gambar) atau URL */}
+              <div className="p-4 rounded-2xl bg-[#FAF8F5] border border-stone-200 space-y-2.5">
+                <label className="block text-xs font-bold text-stone-800">
+                  Lampiran Berkas SK (Upload PDF / Gambar atau Tautan Drive - Opsional)
+                </label>
+                <input
+                  type="file"
+                  accept=".pdf,application/pdf,image/jpeg,image/png,image/webp"
+                  onChange={handleTakmirSkFileUpload}
+                  disabled={uploadingTakmirSkFile}
+                  className="w-full text-xs text-stone-600 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-white file:border file:border-stone-200 file:text-stone-700 hover:file:bg-stone-100 cursor-pointer"
+                />
+                {uploadingTakmirSkFile && (
+                  <p className="text-xs text-[#003B73] font-semibold animate-pulse">
+                    Mengunggah berkas SK ke server...
+                  </p>
+                )}
+                <input
+                  type="text"
+                  value={takmirSkForm.fileUrl}
+                  onChange={(e) => setTakmirSkForm({ ...takmirSkForm, fileUrl: e.target.value })}
+                  placeholder="Atau tempelkan URL berkas PDF / Google Drive di sini..."
+                  className="w-full px-3 py-2 rounded-xl bg-white border border-stone-300 text-stone-900 text-xs focus:ring-2 focus:ring-[#003B73]"
+                />
+                {takmirSkForm.fileUrl && (
+                  <div className="flex items-center justify-between text-[11px] text-emerald-700 bg-emerald-50 px-3 py-2 rounded-xl border border-emerald-200">
+                    <span className="truncate font-semibold">
+                      Terlampir: {takmirSkForm.fileName || takmirSkForm.fileUrl}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setTakmirSkForm({ ...takmirSkForm, fileUrl: "", fileName: "", fileSize: "" })
+                      }
+                      className="text-rose-600 hover:underline font-bold ml-2 shrink-0 cursor-pointer"
+                    >
+                      Hapus Lampiran
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Susunan Pengurus / Takmir Dinamis */}
+              <div className="space-y-3 pt-1">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <label className="block text-xs font-bold text-stone-800">
+                      Susunan Kepengurusan Takmir (Opsional)
+                    </label>
+                    <p className="text-[11px] text-stone-500">
+                      Isi bagian struktur jika ingin susunan nama takmir langsung terbaca di tombol Lihat Struktur Takmir.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setTakmirSkForm((prev) => ({
+                        ...prev,
+                        sections: [
+                          ...prev.sections,
+                          { roleTitle: "", leaderLabel: "Ketua", leaderName: "", membersText: "" },
+                        ],
+                      }))
+                    }
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-semibold cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Tambah Bagian</span>
+                  </button>
+                </div>
+
+                <div className="space-y-3">
+                  {takmirSkForm.sections.map((sec, idx) => (
+                    <div
+                      key={idx}
+                      className="p-3.5 rounded-2xl border border-stone-200 bg-stone-50/70 space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-[#003B73]">
+                          Bagian #{idx + 1}
+                        </span>
+                        {takmirSkForm.sections.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setTakmirSkForm((prev) => ({
+                                ...prev,
+                                sections: prev.sections.filter((_, i) => i !== idx),
+                              }))
+                            }
+                            className="text-[11px] text-rose-600 hover:underline font-semibold cursor-pointer"
+                          >
+                            Hapus Bagian
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <input
+                          type="text"
+                          value={sec.roleTitle}
+                          onChange={(e) =>
+                            setTakmirSkForm((prev) => ({
+                              ...prev,
+                              sections: prev.sections.map((item, i) =>
+                                i === idx ? { ...item, roleTitle: e.target.value } : item
+                              ),
+                            }))
+                          }
+                          placeholder="Nama Bagian (cth: Pengurus Harian)"
+                          className="px-3 py-2 rounded-xl bg-white border border-stone-300 text-stone-900 text-xs"
+                        />
+                        <input
+                          type="text"
+                          value={sec.leaderLabel}
+                          onChange={(e) =>
+                            setTakmirSkForm((prev) => ({
+                              ...prev,
+                              sections: prev.sections.map((item, i) =>
+                                i === idx ? { ...item, leaderLabel: e.target.value } : item
+                              ),
+                            }))
+                          }
+                          placeholder="Jabatan Pimpinan (cth: Ketua)"
+                          className="px-3 py-2 rounded-xl bg-white border border-stone-300 text-stone-900 text-xs"
+                        />
+                        <input
+                          type="text"
+                          value={sec.leaderName}
+                          onChange={(e) =>
+                            setTakmirSkForm((prev) => ({
+                              ...prev,
+                              sections: prev.sections.map((item, i) =>
+                                i === idx ? { ...item, leaderName: e.target.value } : item
+                              ),
+                            }))
+                          }
+                          placeholder="Nama Pimpinan"
+                          className="px-3 py-2 rounded-xl bg-white border border-stone-300 text-stone-900 text-xs"
+                        />
+                      </div>
+
+                      <textarea
+                        rows={2}
+                        value={sec.membersText}
+                        onChange={(e) =>
+                          setTakmirSkForm((prev) => ({
+                            ...prev,
+                            sections: prev.sections.map((item, i) =>
+                              i === idx ? { ...item, membersText: e.target.value } : item
+                            ),
+                          }))
+                        }
+                        placeholder="Daftar anggota (pisahkan dengan baris baru atau tanda koma)..."
+                        className="w-full p-2.5 rounded-xl bg-white border border-stone-300 text-stone-900 text-xs leading-relaxed"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-5 pt-1">
+                <label className="flex items-center gap-2 text-xs font-semibold text-stone-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={takmirSkForm.isPublished}
+                    onChange={(e) => setTakmirSkForm({ ...takmirSkForm, isPublished: e.target.checked })}
+                    className="w-4 h-4 rounded text-[#003B73] border-stone-300"
+                  />
+                  <span>Tayangkan di halaman Sejarah publik</span>
+                </label>
+
+                <label className="flex items-center gap-2 text-xs font-semibold text-stone-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={takmirSkForm.isFeatured}
+                    onChange={(e) => setTakmirSkForm({ ...takmirSkForm, isFeatured: e.target.checked })}
+                    className="w-4 h-4 rounded text-[#003B73] border-stone-300"
+                  />
+                  <span>Jadikan Highlight Utama</span>
+                </label>
+              </div>
+
+              <div className="flex justify-end gap-3 pt-3 border-t border-stone-200">
+                <button
+                  type="button"
+                  onClick={() => setIsTakmirSkModalOpen(false)}
+                  className="px-5 py-2.5 rounded-full bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingTakmirSk || uploadingTakmirSkFile}
+                  className="px-6 py-2.5 rounded-full bg-[#003B73] hover:bg-[#002855] text-white text-xs font-bold transition-all shadow-md shadow-[#003B73]/20 disabled:opacity-50 cursor-pointer"
+                >
+                  {savingTakmirSk
+                    ? "Menyimpan..."
+                    : editingTakmirSkId
+                    ? "Simpan Perubahan SK"
+                    : "Terbitkan SK Takmir"}
                 </button>
               </div>
             </form>

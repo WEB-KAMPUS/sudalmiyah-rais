@@ -29,7 +29,7 @@ import {
   Copy,
   Check,
 } from "lucide-react";
-import { MosqueBankInfo } from "@/lib/types";
+import { MosqueBankInfo, TakmirDecree, TakmirStructureSection } from "@/lib/types";
 
 interface MosqueHistory {
   id: string;
@@ -48,24 +48,85 @@ interface MosqueHistory {
 
 interface DocumentSK {
   id: string;
+  mosqueId?: string;
+  mosqueName?: string;
   title: string;
   docNumber: string;
+  period?: string;
   issuer: string;
   date: string;
-  fileName: string;
+  fileName?: string;
+  fileUrl?: string;
   category: string;
   description: string;
-  structure?: {
-    penasihat: { ketua: string; anggota: string[] };
-    bpm: { ketua: string; anggota: string[] };
-    bphm: { direktur: string; anggota: string[] };
-  };
+  sections?: TakmirStructureSection[];
 }
+
+const DEFAULT_HIGHLIGHT_SK: TakmirDecree = {
+  id: "sk-takmir-lpcr",
+  mosqueId: "sudalmiyah",
+  mosqueName: "Masjid Hj. Sudalmiyah Rais",
+  title: "SK Penetapan Takmir Masjid Hj. Sudalmiyah Rais UMS Periode 2026-2031",
+  docNumber: "SK LPCR-PM PP Muhammadiyah No. 198/KEP/I.15/A/2026",
+  period: "2026 - 2031",
+  issuer: "LPCR-PM Pimpinan Pusat Muhammadiyah (Drs. H. A. Dahlan Rais, M.Hum & H. M. Jamaludin Ahmad, S.Psi)",
+  date: "21 Safar 1448 H / 4 Agustus 2026 M",
+  category: "Surat Keputusan Resmi LPCR-PM PP Muhammadiyah",
+  fileName: "198-Masjid Hj. Sudalmiyah Rais UMS-SK Takmir Masjid Percontohan.pdf",
+  fileUrl: "/dokumen/198-Masjid%20Hj.%20Sudalmiyah%20Rais%20UMS-SK%20Takmir%20Masjid%20Percontohan.pdf",
+  isFeatured: true,
+  isPublished: true,
+  description:
+    "Surat Keputusan penetapan resmi susunan Dewan Penasihat, Badan Pembina Masjid (BPM), dan Badan Pelaksana Harian (Eksekutif) Masjid Hj. Sudalmiyah Rais UMS sebagai Masjid Percontohan Amal Usaha Muhammadiyah (AUM) tingkat PTMA.",
+  sections: [
+    {
+      roleTitle: "Dewan Penasihat",
+      leaderLabel: "Ketua",
+      leaderName: "Drs. KH. Marpuji Ali, M.Si",
+      members: [
+        "Drs. H. A. Dahlan Rais, M.Hum",
+        "Prof. Dr. Harun Joko Prayitno, M.Hum",
+        "Prof. Ihwan Susila, S.E., M.Si., Ph.D",
+        "Prof. Dr. apt. Muhammad Da'i, S.Si., M.Si",
+        "Dr. Mutohharun Jinan, M.Ag",
+        "Prof. Dr. dr. EM. Sutrisna, M.Kes",
+        "Prof. Supriyono, S.T., M.T., Ph.D",
+      ],
+    },
+    {
+      roleTitle: "Badan Pembina Masjid (BPM)",
+      leaderLabel: "Ketua",
+      leaderName: "Dr. Muchamad Iksan, S.H., M.H",
+      members: [
+        "Dr. Bambang Sukoco, S.H., M.H",
+        "Nurgiatna, S.T., M.Sc., Ph.D",
+        "Dr. Mahasri Shobahiya, M.Ag",
+        "Ahmad Mardalis, S.E., MBA",
+        "Ridwan Nur Efendi, S.Kom",
+      ],
+    },
+    {
+      roleTitle: "Badan Pelaksana Harian (Eksekutif) Masjid",
+      leaderLabel: "Direktur",
+      leaderName: "Dodi Afianto, S.Ag., M.Pd.I",
+      members: [
+        "Cahyana Kumbul Widada, SIP",
+        "Nur Muhammad Mufiid, S.T",
+        "Asef Dwi Nugroho, S.I.Kom",
+        "Abu Salim, S.Ak",
+        "Hartono, S.Ag., M.Ag",
+      ],
+    },
+  ],
+  createdAt: "2026-08-04T00:00:00.000Z",
+};
 
 export default function SejarahPage() {
   const [selectedDoc, setSelectedDoc] = useState<DocumentSK | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [activeQrisModal, setActiveQrisModal] = useState<MosqueBankInfo | null>(null);
+  const [takmirDecrees, setTakmirDecrees] = useState<TakmirDecree[]>([DEFAULT_HIGHLIGHT_SK]);
+  const [selectedSkMosqueFilter, setSelectedSkMosqueFilter] = useState<string>("ALL");
 
   const [bankAccounts, setBankAccounts] = useState<Record<string, MosqueBankInfo>>({
     sudalmiyah: {
@@ -161,6 +222,15 @@ export default function SejarahPage() {
         }
       })
       .catch((err) => console.error("Error loading mosque bank accounts:", err));
+
+    fetch(`/api/takmir-sk?t=${Date.now()}`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.success && Array.isArray(data.decrees) && data.decrees.length > 0) {
+          setTakmirDecrees(data.decrees);
+        }
+      })
+      .catch((err) => console.error("Error loading takmir SK list:", err));
   }, []);
 
   const handleCopyAccount = (id: string, num: string) => {
@@ -194,57 +264,13 @@ export default function SejarahPage() {
 
   const documents: DocumentSK[] = [
     {
-      id: "sk-takmir-lpcr",
-      title: "SK Penetapan Takmir Masjid Hj. Sudalmiyah Rais UMS Periode 2026-2031",
-      docNumber: "SK LPCR-PM PP Muhammadiyah No. 198/KEP/I.15/A/2026",
-      issuer: "LPCR-PM Pimpinan Pusat Muhammadiyah (Drs. H. A. Dahlan Rais, M.Hum & H. M. Jamaludin Ahmad, S.Psi)",
-      date: "21 Safar 1448 H / 4 Agustus 2026 M",
-      fileName: "198-Masjid Hj. Sudalmiyah Rais UMS-SK Takmir Masjid Percontohan.pdf",
-      category: "Surat Keputusan Resmi LPCR-PM PP Muhammadiyah",
-      description:
-        "Surat Keputusan penetapan resmi susunan Dewan Penasihat, Badan Pembina Masjid (BPM), dan Badan Pelaksana Harian (Eksekutif) Masjid Hj. Sudalmiyah Rais UMS sebagai Masjid Percontohan Amal Usaha Muhammadiyah (AUM) tingkat PTMA.",
-      structure: {
-        penasihat: {
-          ketua: "Drs. KH. Marpuji Ali, M.Si",
-          anggota: [
-            "Drs. H. A. Dahlan Rais, M.Hum",
-            "Prof. Dr. Harun Joko Prayitno, M.Hum",
-            "Prof. Ihwan Susila, S.E., M.Si., Ph.D",
-            "Prof. Dr. apt. Muhammad Da'i, S.Si., M.Si",
-            "Dr. Mutohharun Jinan, M.Ag",
-            "Prof. Dr. dr. EM. Sutrisna, M.Kes",
-            "Prof. Supriyono, S.T., M.T., Ph.D",
-          ],
-        },
-        bpm: {
-          ketua: "Dr. Muchamad Iksan, S.H., M.H",
-          anggota: [
-            "Dr. Bambang Sukoco, S.H., M.H",
-            "Nurgiatna, S.T., M.Sc., Ph.D",
-            "Dr. Mahasri Shobahiya, M.Ag",
-            "Ahmad Mardalis, S.E., MBA",
-            "Ridwan Nur Efendi, S.Kom",
-          ],
-        },
-        bphm: {
-          direktur: "Dodi Afianto, S.Ag., M.Pd.I",
-          anggota: [
-            "Cahyana Kumbul Widada, SIP",
-            "Nur Muhammad Mufiid, S.T",
-            "Asef Dwi Nugroho, S.I.Kom",
-            "Abu Salim, S.Ak",
-            "Hartono, S.Ag., M.Ag",
-          ],
-        },
-      },
-    },
-    {
       id: "sk-penetapan-aum",
       title: "Penetapan Masjid Percontohan Amal Usaha Muhammadiyah (AUM) Tingkat PTMA",
       docNumber: "SK LPCR-PM PP Muhammadiyah No. 022/I.15/B/2026",
       issuer: "LPCR-PM Pimpinan Pusat Muhammadiyah",
       date: "1448 H / 2026 M",
       fileName: "sk-takmir-masjid-percontohan.pdf",
+      fileUrl: "/dokumen/sk-takmir-masjid-percontohan.pdf",
       category: "Standarisasi & Rekomendasi AUM",
       description:
         "Landasan pengukuhan Masjid Hj. Sudalmiyah Rais UMS sebagai model percontohan Amal Usaha Muhammadiyah (AUM) dalam tata kelola Idarah (manajerial modern), Imarah (kemakmuran ibadah & dakwah AIK), dan Ri'ayah (Eco-Mosque inklusif ramah difabel).",
@@ -256,6 +282,7 @@ export default function SejarahPage() {
       issuer: "Takmir & Biro Kerumahtanggaan UMS",
       date: "Edisi Mutakhir 2024",
       fileName: "pedoman-tata-kelola-masjid.pdf",
+      fileUrl: "/dokumen/pedoman-tata-kelola-masjid.pdf",
       category: "Pedoman Tata Tertib & Fasilitas",
       description:
         "Standar operasional prosedur pemanfaatan aula serbaguna, sayap kajian kemahasiswaan, transparansi infaq digital QRIS, serta kebersihan dan keamanan lingkungan masjid.",
@@ -737,20 +764,19 @@ export default function SejarahPage() {
           </section>
 
         {/* SECTION 2: SURAT KEPUTUSAN (SK) & DOKUMEN LEGALITAS RESMI */}
-        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mb-16">
+        <section id="sk-takmir" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mb-16">
             <div className="bg-[#FAF8F5] border border-stone-200 rounded-3xl p-6 sm:p-10 shadow-sm">
               <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-6 border-b border-stone-200">
                 <div>
                   <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#003B73] text-white text-xs font-bold uppercase tracking-wider mb-2">
                     <FileCheck className="w-3.5 h-3.5 text-[#FCD34D]" />
-                    <span>Arsip Legalitas & Dokumen Resmi</span>
+                    <span>Arsip Legalitas &amp; Susunan Takmir</span>
                   </div>
                   <h3 className="text-2xl sm:text-3xl font-serif font-black text-stone-900">
-                    Surat Keputusan (SK) & Pedoman Kelembagaan
+                    Surat Keputusan (SK) &amp; Susunan Takmir Masjid Kampus
                   </h3>
                   <p className="text-xs sm:text-sm text-stone-600 mt-1 max-w-2xl">
-                    Transparansi tata kelola Idarah Masjid Sudalmiyah dan Masjid Kampus UMS berlandaskan 
-                    surat keputusan resmi LPCR-PM Pimpinan Pusat Muhammadiyah dan ketetapan universitas.
+                    Transparansi tata kelola Idarah dan susunan kepengurusan takmir Masjid Kampus UMS berlandaskan surat keputusan resmi LPCR-PM PP Muhammadiyah dan ketetapan universitas.
                   </p>
                 </div>
 
@@ -760,74 +786,229 @@ export default function SejarahPage() {
                 </div>
               </div>
 
-              {/* Kartu Khusus Highlight: SK Resmi LPCR-PM PP Muhammadiyah */}
-              <div className="mt-8 bg-gradient-to-br from-white via-amber-50/20 to-blue-50/30 border-2 border-[#D4AF37] rounded-3xl p-6 sm:p-8 shadow-md">
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-                  <div className="space-y-3 max-w-3xl">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs font-mono font-bold px-2.5 py-1 rounded-md bg-[#003B73] text-white">
-                        SK No. 198/KEP/I.15/A/2026
-                      </span>
-                      <span className="text-xs font-bold px-2.5 py-1 rounded-md bg-amber-100 text-amber-900 border border-amber-300">
-                        Periode 2026 - 2031
-                      </span>
-                      <span className="text-xs text-stone-500 font-mono">
-                        Ditetapkan: 21 Safar 1448 H / 4 Agustus 2026 M
-                      </span>
-                    </div>
+              {(() => {
+                const featuredDecree =
+                  takmirDecrees.find((d) => d.isFeatured) || takmirDecrees[0] || DEFAULT_HIGHLIGHT_SK;
+                const additionalDecrees = takmirDecrees.filter((d) => d.id !== featuredDecree.id);
+                const uniqueMosques = Array.from(new Set(additionalDecrees.map((d) => d.mosqueName))).filter(Boolean);
+                const filteredAdditional =
+                  selectedSkMosqueFilter === "ALL"
+                    ? additionalDecrees
+                    : additionalDecrees.filter((d) => d.mosqueName === selectedSkMosqueFilter);
 
-                    <h4 className="text-xl sm:text-2xl font-serif font-black text-stone-900 leading-snug">
-                      Surat Keputusan LPCR-PM PP Muhammadiyah: Penetapan Takmir Masjid Hj. Sudalmiyah Rais UMS
-                    </h4>
+                return (
+                  <>
+                    {/* Kartu Khusus Highlight: SK Utama */}
+                    {featuredDecree && (
+                      <div className="mt-8 bg-gradient-to-br from-white via-amber-50/20 to-blue-50/30 border-2 border-[#D4AF37] rounded-3xl p-6 sm:p-8 shadow-md">
+                        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+                          <div className="space-y-3 max-w-3xl">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-xs font-mono font-bold px-2.5 py-1 rounded-md bg-[#003B73] text-white">
+                                {featuredDecree.docNumber}
+                              </span>
+                              {featuredDecree.period && (
+                                <span className="text-xs font-bold px-2.5 py-1 rounded-md bg-amber-100 text-amber-900 border border-amber-300">
+                                  Periode {featuredDecree.period}
+                                </span>
+                              )}
+                              {featuredDecree.mosqueName && (
+                                <span className="text-xs font-bold px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                  {featuredDecree.mosqueName}
+                                </span>
+                              )}
+                              {featuredDecree.date && (
+                                <span className="text-xs text-stone-500 font-mono">
+                                  Ditetapkan: {featuredDecree.date}
+                                </span>
+                              )}
+                            </div>
 
-                    <p className="text-xs sm:text-sm text-stone-600 leading-relaxed">
-                      Dokumen hukum formal dari Pimpinan Pusat Muhammadiyah yang menetapkan struktur kepengurusan Takmir 
-                      Masjid Hj. Sudalmiyah Rais Universitas Muhammadiyah Surakarta sebagai <strong>Masjid Percontohan Amal Usaha Muhammadiyah (AUM)</strong>. 
-                      Ditandatangani oleh Ketua LPCR-PM H. M. Jamaludin Ahmad, S.Psi dan Sekretaris Isngadi Marwah Atmadja, M.H., 
-                      serta diketahui oleh Ketua PP Muhammadiyah Drs. H. A. Dahlan Rais, M.Hum.
-                    </p>
+                            <h4 className="text-xl sm:text-2xl font-serif font-black text-stone-900 leading-snug">
+                              {featuredDecree.title}
+                            </h4>
 
-                    <div className="pt-2 flex flex-wrap items-center gap-4 text-xs text-stone-700">
-                      <div className="flex items-center gap-1.5">
-                        <Award className="w-4 h-4 text-emerald-700 shrink-0" />
-                        <span>Ketua Penasihat: <strong>Drs. KH. Marpuji Ali, M.Si</strong></span>
+                            <p className="text-xs sm:text-sm text-stone-600 leading-relaxed">
+                              {featuredDecree.description}
+                            </p>
+
+                            {featuredDecree.sections && featuredDecree.sections.length > 0 && (
+                              <div className="pt-2 flex flex-wrap items-center gap-4 text-xs text-stone-700">
+                                {featuredDecree.sections.map((sec, sIdx) => (
+                                  sec.leaderName ? (
+                                    <div key={sIdx} className="flex items-center gap-1.5">
+                                      {sIdx === 0 ? (
+                                        <Award className="w-4 h-4 text-emerald-700 shrink-0" />
+                                      ) : sIdx === 1 ? (
+                                        <Users className="w-4 h-4 text-[#B58A1E] shrink-0" />
+                                      ) : (
+                                        <UserCheck className="w-4 h-4 text-[#003B73] shrink-0" />
+                                      )}
+                                      <span>
+                                        {sec.leaderLabel || "Ketua"} {sec.roleTitle}: <strong>{sec.leaderName}</strong>
+                                      </span>
+                                    </div>
+                                  ) : null
+                                ))}
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Tombol Aksi */}
+                          <div className="flex flex-col sm:flex-row lg:flex-col gap-2.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedDoc(featuredDecree)}
+                              className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-white border border-[#003B73]/30 hover:border-[#003B73] text-[#003B73] font-bold text-xs sm:text-sm shadow-xs hover:shadow-md transition-all cursor-pointer"
+                            >
+                              <Eye className="w-4 h-4" />
+                              <span>Lihat Struktur Takmir</span>
+                            </button>
+
+                            {featuredDecree.fileUrl && (
+                              <a
+                                href={featuredDecree.fileUrl}
+                                download={featuredDecree.fileName || true}
+                                target={featuredDecree.fileUrl.startsWith("http") ? "_blank" : undefined}
+                                rel={featuredDecree.fileUrl.startsWith("http") ? "noopener noreferrer" : undefined}
+                                className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#003B73] hover:bg-[#002855] text-white font-bold text-xs sm:text-sm shadow-md hover:shadow-lg transition-all"
+                              >
+                                <Download className="w-4 h-4" />
+                                <span>Unduh Berkas SK (PDF)</span>
+                              </a>
+                            )}
+                          </div>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-1.5">
-                        <Users className="w-4 h-4 text-[#B58A1E] shrink-0" />
-                        <span>Ketua Badan Pembina Masjid (BPM): <strong>Dr. Muchamad Iksan, S.H., M.H</strong></span>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <UserCheck className="w-4 h-4 text-[#003B73] shrink-0" />
-                        <span>Direktur Badan Pelaksana Harian (Eksekutif) Masjid: <strong>Dodi Afianto, S.Ag., M.Pd.I</strong></span>
-                      </div>
-                    </div>
-                  </div>
+                    )}
 
-                  {/* Tombol Aksi */}
-                  <div className="flex flex-col sm:flex-row lg:flex-col gap-2.5 shrink-0">
-                    <button
-                      onClick={() => setSelectedDoc(documents[0])}
-                      className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-white border border-[#003B73]/30 hover:border-[#003B73] text-[#003B73] font-bold text-xs sm:text-sm shadow-xs hover:shadow-md transition-all"
-                    >
-                      <Eye className="w-4 h-4" />
-                      <span>Lihat Struktur Takmir</span>
-                    </button>
+                    {/* Daftar SK & Susunan Takmir Masjid Kampus Lainnya */}
+                    {additionalDecrees.length > 0 && (
+                      <div className="mt-8 space-y-4">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div>
+                            <h4 className="text-base sm:text-lg font-serif font-bold text-stone-900">
+                              SK &amp; Susunan Takmir Masjid Kampus UMS ({additionalDecrees.length})
+                            </h4>
+                            <p className="text-xs text-stone-500">
+                              Arsip surat keputusan dan struktur kepengurusan takmir masing-masing masjid kampus.
+                            </p>
+                          </div>
 
-                    <a
-                      href={`/dokumen/${encodeURIComponent(documents[0].fileName)}`}
-                      download
-                      className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#003B73] hover:bg-[#002855] text-white font-bold text-xs sm:text-sm shadow-md hover:shadow-lg transition-all"
-                    >
-                      <Download className="w-4 h-4" />
-                      <span>Unduh Berkas SK (PDF)</span>
-                    </a>
-                  </div>
-                </div>
-              </div>
+                          {uniqueMosques.length > 1 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedSkMosqueFilter("ALL")}
+                                className={`px-3 py-1.5 rounded-full text-[11px] font-bold transition-colors cursor-pointer ${
+                                  selectedSkMosqueFilter === "ALL"
+                                    ? "bg-[#003B73] text-white"
+                                    : "bg-white border border-stone-200 text-stone-600 hover:bg-stone-100"
+                                }`}
+                              >
+                                Semua Masjid
+                              </button>
+                              {uniqueMosques.map((mName) => (
+                                <button
+                                  key={mName}
+                                  type="button"
+                                  onClick={() => setSelectedSkMosqueFilter(mName)}
+                                  className={`px-3 py-1.5 rounded-full text-[11px] font-bold transition-colors cursor-pointer ${
+                                    selectedSkMosqueFilter === mName
+                                      ? "bg-[#003B73] text-white"
+                                      : "bg-white border border-stone-200 text-stone-600 hover:bg-stone-100"
+                                  }`}
+                                >
+                                  {mName}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                          {filteredAdditional.map((sk) => (
+                            <div
+                              key={sk.id}
+                              className="bg-white border border-stone-200/90 hover:border-[#D4AF37] rounded-2xl p-5 sm:p-6 shadow-xs hover:shadow-md transition-all flex flex-col justify-between group"
+                            >
+                              <div>
+                                <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">
+                                    {sk.mosqueName}
+                                  </span>
+                                  <div className="flex items-center gap-2 text-[11px] text-stone-500 font-mono">
+                                    {sk.period && (
+                                      <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 font-bold">
+                                        {sk.period}
+                                      </span>
+                                    )}
+                                    {sk.date && <span>{sk.date}</span>}
+                                  </div>
+                                </div>
+
+                                <h5 className="font-serif font-bold text-stone-900 text-base sm:text-lg group-hover:text-[#003B73] transition-colors leading-snug">
+                                  {sk.title}
+                                </h5>
+
+                                <div className="text-xs font-semibold text-[#B58A1E] font-mono mt-1">
+                                  {sk.docNumber}
+                                </div>
+
+                                <p className="text-xs text-stone-600 mt-2.5 leading-relaxed">
+                                  {sk.description}
+                                </p>
+
+                                {sk.sections && sk.sections.length > 0 && (
+                                  <div className="mt-3 pt-3 border-t border-stone-100 space-y-1 text-[11px] text-stone-600">
+                                    {sk.sections.slice(0, 3).map((sec, sIdx) => (
+                                      <div key={sIdx} className="flex items-center gap-1.5">
+                                        <UserCheck className="w-3.5 h-3.5 text-[#003B73] shrink-0" />
+                                        <span className="truncate">
+                                          <strong>{sec.roleTitle}:</strong>{" "}
+                                          {sec.leaderName || `${sec.members?.length || 0} pengurus`}
+                                        </span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+
+                              <div className="mt-5 pt-4 border-t border-stone-100 flex items-center gap-2.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedDoc(sk)}
+                                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#003B73]/10 hover:bg-[#003B73]/20 text-[#003B73] text-xs font-bold transition-colors cursor-pointer"
+                                >
+                                  <Users className="w-3.5 h-3.5" />
+                                  <span>{sk.sections && sk.sections.length > 0 ? "Lihat Susunan Takmir" : "Rincian SK"}</span>
+                                </button>
+
+                                {sk.fileUrl && (
+                                  <a
+                                    href={sk.fileUrl}
+                                    download={sk.fileName || true}
+                                    target={sk.fileUrl.startsWith("http") ? "_blank" : undefined}
+                                    rel={sk.fileUrl.startsWith("http") ? "noopener noreferrer" : undefined}
+                                    className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#003B73] hover:bg-[#002855] text-white text-xs font-bold shadow-xs hover:shadow-sm transition-all"
+                                  >
+                                    <Download className="w-3.5 h-3.5" />
+                                    <span>Unduh SK</span>
+                                  </a>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
 
               {/* Dokumen Pendukung Lainnya */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mt-6">
-                {documents.slice(1).map((doc) => (
+                {documents.map((doc) => (
                   <div
                     key={doc.id}
                     className="bg-white border border-stone-200/90 hover:border-[#D4AF37] rounded-2xl p-5 sm:p-6 shadow-xs hover:shadow-md transition-all flex flex-col justify-between group"
@@ -870,14 +1051,25 @@ export default function SejarahPage() {
                         <span>Rincian Dokumen</span>
                       </button>
 
-                      <a
-                        href={`/dokumen/${encodeURIComponent(doc.fileName)}`}
-                        download
-                        className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#003B73] hover:bg-[#002855] text-white text-xs font-bold shadow-xs hover:shadow-sm transition-all"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        <span>Unduh PDF</span>
-                      </a>
+                      {doc.fileUrl ? (
+                        <a
+                          href={doc.fileUrl}
+                          download={doc.fileName || true}
+                          className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#003B73] hover:bg-[#002855] text-white text-xs font-bold shadow-xs hover:shadow-sm transition-all"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>Unduh PDF</span>
+                        </a>
+                      ) : doc.fileName ? (
+                        <a
+                          href={`/dokumen/${encodeURIComponent(doc.fileName)}`}
+                          download
+                          className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#003B73] hover:bg-[#002855] text-white text-xs font-bold shadow-xs hover:shadow-sm transition-all"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>Unduh PDF</span>
+                        </a>
+                      ) : null}
                     </div>
                   </div>
                 ))}
@@ -1111,75 +1303,74 @@ export default function SejarahPage() {
                 <span>Penerbit Dokumen:</span>
                 <strong className="text-stone-800">{selectedDoc.issuer}</strong>
               </div>
-              <div className="flex items-center justify-between text-[11px] text-stone-500">
-                <span>Nama Berkas:</span>
-                <code className="font-mono text-stone-800">{selectedDoc.fileName}</code>
-              </div>
+              {selectedDoc.fileName && (
+                <div className="flex items-center justify-between text-[11px] text-stone-500">
+                  <span>Nama Berkas:</span>
+                  <code className="font-mono text-stone-800">{selectedDoc.fileName}</code>
+                </div>
+              )}
             </div>
 
             {/* Rincian Struktur Takmir jika tersedia */}
-            {selectedDoc.structure && (
+            {selectedDoc.sections && selectedDoc.sections.length > 0 && (
               <div className="mt-4 space-y-3">
                 <h4 className="font-serif font-bold text-stone-900 text-sm flex items-center gap-2">
                   <Users className="w-4 h-4 text-[#003B73]" />
-                  <span>Struktur Takmir Masjid Sudalmiyah Rais Periode 2026-2031:</span>
+                  <span>
+                    Struktur Takmir {selectedDoc.mosqueName || "Masjid Kampus UMS"}{" "}
+                    {selectedDoc.period ? `Periode ${selectedDoc.period}` : ""}:
+                  </span>
                 </h4>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
-                  {/* Dewan Penasihat (Kotak Hijau - di Kiri / Pertama) */}
-                  <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200 flex flex-col">
-                    <strong className="text-emerald-900 block mb-1">Dewan Penasihat</strong>
-                    <div className="font-semibold text-stone-800">
-                      Ketua: {selectedDoc.structure.penasihat.ketua}
-                    </div>
-                    <div className="text-[11px] text-stone-600 mt-1.5 leading-relaxed">
-                      <span className="font-semibold text-stone-700">Anggota:</span>{" "}
-                      {selectedDoc.structure.penasihat.anggota.join(", ")}
-                    </div>
-                  </div>
-
-                  {/* Badan Pembina Masjid (BPM) (Kotak Kuning/Amber - di Tengah) */}
-                  <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 flex flex-col">
-                    <strong className="text-amber-900 block mb-1">Badan Pembina Masjid (BPM)</strong>
-                    <div className="font-semibold text-stone-800">
-                      Ketua: {selectedDoc.structure.bpm.ketua}
-                    </div>
-                    <div className="text-[11px] text-stone-600 mt-1.5 leading-relaxed">
-                      <span className="font-semibold text-stone-700">Anggota:</span>{" "}
-                      {selectedDoc.structure.bpm.anggota.join(", ")}
-                    </div>
-                  </div>
-
-                  {/* Badan Pelaksana Harian (Eksekutif) Masjid (Kotak Biru - di Kanan / Ketiga) */}
-                  <div className="p-3.5 rounded-xl bg-blue-50/70 border border-blue-200 flex flex-col">
-                    <strong className="text-[#003B73] block mb-1">Badan Pelaksana Harian (Eksekutif) Masjid</strong>
-                    <div className="font-semibold text-stone-800">
-                      Direktur: {selectedDoc.structure.bphm.direktur}
-                    </div>
-                    <div className="text-[11px] text-stone-600 mt-1.5 leading-relaxed">
-                      <span className="font-semibold text-stone-700">Anggota:</span>{" "}
-                      {selectedDoc.structure.bphm.anggota.join(", ")}
-                    </div>
-                  </div>
+                  {selectedDoc.sections.map((sec, sIdx) => {
+                    const palette =
+                      sIdx % 3 === 0
+                        ? { box: "bg-emerald-50/70 border-emerald-200", title: "text-emerald-900" }
+                        : sIdx % 3 === 1
+                        ? { box: "bg-amber-50/70 border-amber-200", title: "text-amber-900" }
+                        : { box: "bg-blue-50/70 border-blue-200", title: "text-[#003B73]" };
+                    return (
+                      <div key={sIdx} className={`p-3.5 rounded-xl border flex flex-col ${palette.box}`}>
+                        <strong className={`${palette.title} block mb-1`}>{sec.roleTitle}</strong>
+                        {sec.leaderName && (
+                          <div className="font-semibold text-stone-800">
+                            {sec.leaderLabel || "Ketua"}: {sec.leaderName}
+                          </div>
+                        )}
+                        {sec.members && sec.members.length > 0 && (
+                          <div className="text-[11px] text-stone-600 mt-1.5 leading-relaxed">
+                            <span className="font-semibold text-stone-700">Anggota:</span>{" "}
+                            {sec.members.join(", ")}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}
 
             <div className="mt-6 flex items-center justify-end gap-3 pt-4 border-t border-stone-200">
               <button
+                type="button"
                 onClick={() => setSelectedDoc(null)}
-                className="px-4 py-2 rounded-xl text-stone-600 hover:bg-stone-100 text-xs font-semibold"
+                className="px-4 py-2 rounded-xl text-stone-600 hover:bg-stone-100 text-xs font-semibold cursor-pointer"
               >
                 Tutup
               </button>
-              <a
-                href={`/dokumen/${encodeURIComponent(selectedDoc.fileName)}`}
-                download
-                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#003B73] hover:bg-[#002855] text-white text-xs font-bold shadow-md transition-all"
-              >
-                <Download className="w-4 h-4" />
-                <span>Unduh Berkas PDF</span>
-              </a>
+              {(selectedDoc.fileUrl || selectedDoc.fileName) && (
+                <a
+                  href={selectedDoc.fileUrl || `/dokumen/${encodeURIComponent(selectedDoc.fileName || "")}`}
+                  download={selectedDoc.fileName || true}
+                  target={selectedDoc.fileUrl?.startsWith("http") ? "_blank" : undefined}
+                  rel={selectedDoc.fileUrl?.startsWith("http") ? "noopener noreferrer" : undefined}
+                  className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-[#003B73] hover:bg-[#002855] text-white text-xs font-bold shadow-md transition-all"
+                >
+                  <Download className="w-4 h-4" />
+                  <span>Unduh Berkas PDF</span>
+                </a>
+              )}
             </div>
           </div>
         </div>

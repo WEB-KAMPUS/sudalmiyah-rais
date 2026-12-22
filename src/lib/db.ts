@@ -21,6 +21,7 @@ import {
   KhutbahItem,
   InfaqHadith,
   MosqueBankInfo,
+  TakmirDecree,
 } from "./types";
 import {
   getFirestoreDoc,
@@ -51,6 +52,7 @@ export interface DatabaseSchema {
   khutbahList?: KhutbahItem[];
   infaqHadiths?: InfaqHadith[];
   mosqueBankAccounts?: MosqueBankInfo[];
+  skTakmirList?: TakmirDecree[];
 }
 
 function getDbFilePath(): string {
@@ -706,6 +708,70 @@ export function getDefaultInfaqHadiths(): InfaqHadith[] {
   ];
 }
 
+export function getDefaultTakmirDecrees(): TakmirDecree[] {
+  return [
+    {
+      id: "sk-takmir-lpcr",
+      mosqueId: "sudalmiyah",
+      mosqueName: "Masjid Hj. Sudalmiyah Rais",
+      title: "SK Penetapan Takmir Masjid Hj. Sudalmiyah Rais UMS Periode 2026-2031",
+      docNumber: "SK LPCR-PM PP Muhammadiyah No. 198/KEP/I.15/A/2026",
+      period: "2026 - 2031",
+      issuer: "LPCR-PM Pimpinan Pusat Muhammadiyah (Drs. H. A. Dahlan Rais, M.Hum & H. M. Jamaludin Ahmad, S.Psi)",
+      date: "21 Safar 1448 H / 4 Agustus 2026 M",
+      category: "Surat Keputusan Resmi LPCR-PM PP Muhammadiyah",
+      description:
+        "Surat Keputusan penetapan resmi susunan Dewan Penasihat, Badan Pembina Masjid (BPM), dan Badan Pelaksana Harian (Eksekutif) Masjid Hj. Sudalmiyah Rais UMS sebagai Masjid Percontohan Amal Usaha Muhammadiyah (AUM) tingkat PTMA.",
+      fileUrl: "/dokumen/198-Masjid%20Hj.%20Sudalmiyah%20Rais%20UMS-SK%20Takmir%20Masjid%20Percontohan.pdf",
+      fileName: "198-Masjid Hj. Sudalmiyah Rais UMS-SK Takmir Masjid Percontohan.pdf",
+      fileSize: "233 KB",
+      isFeatured: true,
+      isPublished: true,
+      sections: [
+        {
+          roleTitle: "Dewan Penasihat",
+          leaderLabel: "Ketua",
+          leaderName: "Drs. KH. Marpuji Ali, M.Si",
+          members: [
+            "Drs. H. A. Dahlan Rais, M.Hum",
+            "Prof. Dr. Harun Joko Prayitno, M.Hum",
+            "Prof. Ihwan Susila, S.E., M.Si., Ph.D",
+            "Prof. Dr. apt. Muhammad Da'i, S.Si., M.Si",
+            "Dr. Mutohharun Jinan, M.Ag",
+            "Prof. Dr. dr. EM. Sutrisna, M.Kes",
+            "Prof. Supriyono, S.T., M.T., Ph.D",
+          ],
+        },
+        {
+          roleTitle: "Badan Pembina Masjid (BPM)",
+          leaderLabel: "Ketua",
+          leaderName: "Dr. Muchamad Iksan, S.H., M.H",
+          members: [
+            "Dr. Bambang Sukoco, S.H., M.H",
+            "Nurgiatna, S.T., M.Sc., Ph.D",
+            "Dr. Mahasri Shobahiya, M.Ag",
+            "Ahmad Mardalis, S.E., MBA",
+            "Ridwan Nur Efendi, S.Kom",
+          ],
+        },
+        {
+          roleTitle: "Badan Pelaksana Harian (Eksekutif) Masjid",
+          leaderLabel: "Direktur",
+          leaderName: "Dodi Afianto, S.Ag., M.Pd.I",
+          members: [
+            "Cahyana Kumbul Widada, SIP",
+            "Nur Muhammad Mufiid, S.T",
+            "Asef Dwi Nugroho, S.I.Kom",
+            "Abu Salim, S.Ak",
+            "Hartono, S.Ag., M.Ag",
+          ],
+        },
+      ],
+      createdAt: "2026-08-04T00:00:00.000Z",
+    },
+  ];
+}
+
 function getInitialData(): DatabaseSchema {
   const officialAdminPasswordHash = bcrypt.hashSync("masjidpercontohan", 10);
   const adminPasswordHash = bcrypt.hashSync("AdminSudalmiyah2026!", 10);
@@ -906,6 +972,7 @@ function getInitialData(): DatabaseSchema {
     khutbahList: getDefaultKhutbahList(),
     infaqHadiths: getDefaultInfaqHadiths(),
     mosqueBankAccounts: getDefaultMosqueBankAccounts(),
+    skTakmirList: getDefaultTakmirDecrees(),
   };
 }
 
@@ -1025,6 +1092,9 @@ export function ensureDbDefaults(data: DatabaseSchema): DatabaseSchema {
   }
   if (!Array.isArray(data.infaqHadiths) || data.infaqHadiths.length === 0) {
     data.infaqHadiths = getDefaultInfaqHadiths();
+  }
+  if (!Array.isArray(data.skTakmirList) || data.skTakmirList.length === 0) {
+    data.skTakmirList = getDefaultTakmirDecrees();
   }
   return data;
 }
