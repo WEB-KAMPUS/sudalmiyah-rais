@@ -17,8 +17,7 @@ export interface ExcelSummaryRow {
   highlight?: "total" | "balance" | "info";
 }
 
-export interface ExportStyledExcelOptions {
-  filename: string;
+export interface ExcelSheetConfig {
   sheetName: string;
   title: string;
   subtitle?: string;
@@ -27,6 +26,15 @@ export interface ExportStyledExcelOptions {
   rows: Record<string, string | number | null | undefined>[];
   summaryRows?: ExcelSummaryRow[];
   statusColumnKeys?: string[];
+}
+
+export interface ExportStyledExcelOptions extends ExcelSheetConfig {
+  filename: string;
+}
+
+export interface ExportStyledExcelWorkbookOptions {
+  filename: string;
+  sheets: ExcelSheetConfig[];
 }
 
 const NAVY_HEX = "002B54";
@@ -43,9 +51,24 @@ const thinBorder: Partial<ExcelJS.Borders> = {
   right: { style: "thin", color: { argb: BORDER_HEX } },
 };
 
-function sanitizeSheetName(name: string): string {
-  const cleaned = name.replace(/[\\/*?:[\]]/g, " ").trim();
-  return (cleaned || "Laporan").slice(0, 31);
+function makeUniqueSheetName(rawName: string, usedLowerNames: Set<string>): string {
+  const cleaned = rawName.replace(/[\\/*?:[\]]/g, " ").replace(/\s+/g, " ").trim() || "Laporan";
+  let candidate = cleaned.slice(0, 31).trim();
+  if (!usedLowerNames.has(candidate.toLowerCase())) {
+    usedLowerNames.add(candidate.toLowerCase());
+    return candidate;
+  }
+  let counter = 2;
+  while (true) {
+    const suffix = ` (${counter})`;
+    const base = cleaned.slice(0, Math.max(1, 31 - suffix.length)).trim();
+    candidate = `${base}${suffix}`;
+    if (!usedLowerNames.has(candidate.toLowerCase())) {
+      usedLowerNames.add(candidate.toLowerCase());
+      return candidate;
+    }
+    counter++;
+  }
 }
 
 function getStatusStyle(value: string): { fill: string; font: string } | null {
@@ -166,9 +189,10 @@ function estimateRowHeight(
     const raw = rowValues[col.key];
     if (raw === null || raw === undefined) return;
     if (col.type === "image") return;
-    const text = col.type === "link" && String(raw).startsWith("http")
-      ? col.linkLabel || "Lihat Tautan"
-      : String(raw);
+    const text =
+      col.type === "link" && String(raw).startsWith("http")
+        ? col.linkLabel || "Lihat Tautan"
+        : String(raw);
     const width = Math.max(colWidths[idx] - 2, 8);
     const explicitLines = text.split(/\r?\n/);
     let totalLines = 0;
@@ -181,9 +205,13 @@ function estimateRowHeight(
   return hasEmbeddedImage ? Math.max(textHeight, 72) : textHeight;
 }
 
-export async function exportStyledExcel(options: ExportStyledExcelOptions): Promise<void> {
+function populateStyledWorksheet(
+  workbook: ExcelJS.Workbook,
+  sheetConfig: ExcelSheetConfig,
+  usedSheetNames: Set<string>,
+  embeddedImageMap: Map<string, EmbeddedImageData>
+): void {
   const {
-    filename,
     sheetName,
     title,
     subtitle = "Masjid Hj. Sudalmiyah Rais — Universitas Muhammadiyah Surakarta",
@@ -192,13 +220,10 @@ export async function exportStyledExcel(options: ExportStyledExcelOptions): Prom
     rows,
     summaryRows = [],
     statusColumnKeys = [],
-  } = options;
+  } = sheetConfig;
 
-  const workbook = new ExcelJS.Workbook();
-  workbook.creator = "Sistem Informasi Masjid Hj. Sudalmiyah Rais UMS";
-  workbook.created = new Date();
-
-  const worksheet = workbook.addWorksheet(sanitizeSheetName(sheetName), {
+  const safeName = makeUniqueSheetName(sheetName, usedSheetNames);
+  const worksheet = workbook.addWorksheet(safeName, {
     pageSetup: {
       orientation: "landscape",
       paperSize: 9, // A4
@@ -256,30 +281,7 @@ export async function exportStyledExcel(options: ExportStyledExcelOptions): Prom
   const r4 = worksheet.addRow([]);
   r4.height = 8;
 
-  // Pre-fetch any embedded images in batches so Excel cells can render real thumbnails
-  const imageCols = columns.filter((c) => c.type === "image");
-  const embeddedImageMap = new Map<string, EmbeddedImageData>();
-  if (imageCols.length > 0) {
-    const uniqueUrls = new Set<string>();
-    for (const row of rows) {
-      for (const col of imageCols) {
-        const val = String(row[col.key] ?? "").trim();
-        if (val && val !== "-") uniqueUrls.add(val);
-      }
-    }
-    const urlList = Array.from(uniqueUrls);
-    const BATCH_SIZE = 6;
-    for (let i = 0; i < urlList.length; i += BATCH_SIZE) {
-      const batch = urlList.slice(i, i + BATCH_SIZE);
-      const results = await Promise.all(batch.map((u) => fetchImageForExcel(u)));
-      batch.forEach((u, idx) => {
-        const img = results[idx];
-        if (img) embeddedImageMap.set(u, img);
-      });
-    }
-  }
-
-  // Compute optimal column widths first
+  // Compute optimal column widths
   const colWidths = columns.map((col) => {
     if (col.width) return col.width;
     if (col.type === "image") return 18;
@@ -317,7 +319,8 @@ export async function exportStyledExcel(options: ExportStyledExcelOptions): Prom
     cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: NAVY_HEX } };
     cell.alignment = {
       vertical: "middle",
-      horizontal: col?.align || (col?.type === "number" || col?.type === "currency" ? "right" : "center"),
+      horizontal:
+        col?.align || (col?.type === "number" || col?.type === "currency" ? "right" : "center"),
       wrapText: true,
     };
     cell.border = thinBorder;
@@ -331,7 +334,6 @@ export async function exportStyledExcel(options: ExportStyledExcelOptions): Prom
   };
 
   // Data rows
-  const firstDataRow = headerRowIndex + 1;
   rows.forEach((rowData, rowIdx) => {
     const isEven = rowIdx % 2 === 1;
     let rowHasImage = false;
@@ -410,7 +412,10 @@ export async function exportStyledExcel(options: ExportStyledExcelOptions): Prom
         cell.numFmt = "#,##0";
       }
 
-      if (col.type === "link" && (rawStr.startsWith("http://") || rawStr.startsWith("https://"))) {
+      if (
+        (col.type === "link" || (col.type === "image" && !embeddedImageMap.has(rawStr.trim()))) &&
+        (rawStr.startsWith("http://") || rawStr.startsWith("https://"))
+      ) {
         cell.font = { name: "Calibri", size: 10, color: { argb: "0369A1" }, underline: true };
         cell.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
       } else {
@@ -426,8 +431,6 @@ export async function exportStyledExcel(options: ExportStyledExcelOptions): Prom
       }
     });
   });
-
-  const lastDataRow = firstDataRow + rows.length - 1;
 
   // Summary rows
   summaryRows.forEach((summary) => {
@@ -456,7 +459,10 @@ export async function exportStyledExcel(options: ExportStyledExcelOptions): Prom
       const col = columns[colNumber - 1];
       cell.border = {
         top: { style: "thin", color: { argb: NAVY_HEX } },
-        bottom: { style: summary.highlight === "balance" ? "double" : "thin", color: { argb: NAVY_HEX } },
+        bottom: {
+          style: summary.highlight === "balance" ? "double" : "thin",
+          color: { argb: NAVY_HEX },
+        },
         left: { style: "thin", color: { argb: BORDER_HEX } },
         right: { style: "thin", color: { argb: BORDER_HEX } },
       };
@@ -481,10 +487,9 @@ export async function exportStyledExcel(options: ExportStyledExcelOptions): Prom
       }
     });
   });
+}
 
-  // Ensure lastDataRow is referenced cleanly if needed by callers
-  void lastDataRow;
-
+async function downloadWorkbook(workbook: ExcelJS.Workbook, filename: string): Promise<void> {
   const buffer = await workbook.xlsx.writeBuffer();
   const blob = new Blob([buffer], {
     type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -497,4 +502,55 @@ export async function exportStyledExcel(options: ExportStyledExcelOptions): Prom
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
+}
+
+export async function exportStyledExcelWorkbook(
+  options: ExportStyledExcelWorkbookOptions
+): Promise<void> {
+  const { filename, sheets } = options;
+  if (sheets.length === 0) return;
+
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = "Sistem Informasi Masjid Hj. Sudalmiyah Rais UMS";
+  workbook.created = new Date();
+
+  // Pre-fetch all unique images across all sheets once
+  const uniqueUrls = new Set<string>();
+  for (const sheet of sheets) {
+    const imageCols = sheet.columns.filter((c) => c.type === "image");
+    if (imageCols.length === 0) continue;
+    for (const row of sheet.rows) {
+      for (const col of imageCols) {
+        const val = String(row[col.key] ?? "").trim();
+        if (val && val !== "-") uniqueUrls.add(val);
+      }
+    }
+  }
+
+  const embeddedImageMap = new Map<string, EmbeddedImageData>();
+  const urlList = Array.from(uniqueUrls);
+  const BATCH_SIZE = 6;
+  for (let i = 0; i < urlList.length; i += BATCH_SIZE) {
+    const batch = urlList.slice(i, i + BATCH_SIZE);
+    const results = await Promise.all(batch.map((u) => fetchImageForExcel(u)));
+    batch.forEach((u, idx) => {
+      const img = results[idx];
+      if (img) embeddedImageMap.set(u, img);
+    });
+  }
+
+  const usedSheetNames = new Set<string>();
+  for (const sheet of sheets) {
+    populateStyledWorksheet(workbook, sheet, usedSheetNames, embeddedImageMap);
+  }
+
+  await downloadWorkbook(workbook, filename);
+}
+
+export async function exportStyledExcel(options: ExportStyledExcelOptions): Promise<void> {
+  const { filename, ...sheetConfig } = options;
+  await exportStyledExcelWorkbook({
+    filename,
+    sheets: [sheetConfig],
+  });
 }

@@ -4,7 +4,12 @@ import React, { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
-import { exportStyledExcel } from "@/lib/excel-export";
+import {
+  exportStyledExcel,
+  exportStyledExcelWorkbook,
+  ExcelColumnDef,
+  ExcelSheetConfig,
+} from "@/lib/excel-export";
 import {
   Calendar,
   Users,
@@ -203,6 +208,272 @@ async function compressImageForUpload(
   });
 }
 
+interface PresensiStudentGroup {
+  key: string;
+  nim: string;
+  fullName: string;
+  faculty: string;
+  email: string;
+  phone: string;
+  isStudent: boolean;
+  gpsCount: number;
+  items: Registration[];
+}
+
+interface PrayerStudentGroup {
+  key: string;
+  nim: string;
+  fullName: string;
+  faculty: string;
+  phone: string;
+  isStudent: boolean;
+  subuh: number;
+  dzuhur: number;
+  ashar: number;
+  maghrib: number;
+  isya: number;
+  marbotCount: number;
+  gpsCount: number;
+  items: PrayerAttendance[];
+}
+
+function normalizeNimValue(nim?: string): string {
+  const cleaned = (nim || "").trim().toUpperCase();
+  if (!cleaned || cleaned === "-") return "";
+  return cleaned;
+}
+
+function getPresensiPersonKey(reg: Registration): string {
+  const nim = normalizeNimValue(reg.nim);
+  if (nim) return `NIM:${nim}`;
+  return `NAME:${(reg.fullName || "").trim().toLowerCase()}`;
+}
+
+function getPrayerPersonKey(item: PrayerAttendance): string {
+  const nim = normalizeNimValue(item.nim);
+  if (nim) return `NIM:${nim}`;
+  return `NAME:${(item.fullName || "").trim().toLowerCase()}`;
+}
+
+function groupPresensiByStudent(
+  list: Registration[],
+  includeNonStudentsFallback = false
+): { studentGroups: PresensiStudentGroup[]; nonStudentItems: Registration[] } {
+  const map = new Map<string, PresensiStudentGroup>();
+  const nonStudentItems: Registration[] = [];
+
+  for (const reg of list) {
+    const nim = normalizeNimValue(reg.nim);
+    const isStudent = Boolean(reg.isUmsStudent || reg.participantRole === "MAHASISWA" || nim);
+    if (!isStudent && !includeNonStudentsFallback) {
+      nonStudentItems.push(reg);
+      continue;
+    }
+    const key = getPresensiPersonKey(reg);
+    let group = map.get(key);
+    if (!group) {
+      group = {
+        key,
+        nim: nim || "-",
+        fullName: (reg.fullName || "-").trim(),
+        faculty: (reg.faculty || "-").trim() || "-",
+        email: (reg.email || "-").trim() || "-",
+        phone: (reg.phone || "-").trim() || "-",
+        isStudent,
+        gpsCount: 0,
+        items: [],
+      };
+      map.set(key, group);
+    } else {
+      if (group.nim === "-" && nim) group.nim = nim;
+      if (group.faculty === "-" && reg.faculty?.trim()) group.faculty = reg.faculty.trim();
+      if (group.email === "-" && reg.email?.trim()) group.email = reg.email.trim();
+      if (group.phone === "-" && reg.phone?.trim()) group.phone = reg.phone.trim();
+    }
+    if (reg.locationVerified) group.gpsCount += 1;
+    group.items.push(reg);
+  }
+
+  const studentGroups = Array.from(map.values()).sort((a, b) => {
+    if (b.items.length !== a.items.length) return b.items.length - a.items.length;
+    if (a.nim !== "-" && b.nim !== "-") return a.nim.localeCompare(b.nim);
+    return a.fullName.localeCompare(b.fullName);
+  });
+
+  return { studentGroups, nonStudentItems };
+}
+
+function groupPrayerByStudent(
+  list: PrayerAttendance[],
+  includeNonStudentsFallback = false
+): { studentGroups: PrayerStudentGroup[]; nonStudentItems: PrayerAttendance[] } {
+  const map = new Map<string, PrayerStudentGroup>();
+  const nonStudentItems: PrayerAttendance[] = [];
+
+  for (const item of list) {
+    const nim = normalizeNimValue(item.nim);
+    const isStudent = Boolean(item.participantRole === "MAHASISWA" || nim);
+    if (!isStudent && !includeNonStudentsFallback) {
+      nonStudentItems.push(item);
+      continue;
+    }
+    const key = getPrayerPersonKey(item);
+    let group = map.get(key);
+    if (!group) {
+      group = {
+        key,
+        nim: nim || "-",
+        fullName: (item.fullName || "-").trim(),
+        faculty: (item.faculty || "-").trim() || "-",
+        phone: (item.phone || "-").trim() || "-",
+        isStudent,
+        subuh: 0,
+        dzuhur: 0,
+        ashar: 0,
+        maghrib: 0,
+        isya: 0,
+        marbotCount: 0,
+        gpsCount: 0,
+        items: [],
+      };
+      map.set(key, group);
+    } else {
+      if (group.nim === "-" && nim) group.nim = nim;
+      if (group.faculty === "-" && item.faculty?.trim()) group.faculty = item.faculty.trim();
+      if (group.phone === "-" && item.phone?.trim()) group.phone = item.phone.trim();
+    }
+
+    const pName = (item.prayerName || "").toUpperCase();
+    if (pName === "SUBUH") group.subuh += 1;
+    else if (pName === "DZUHUR") group.dzuhur += 1;
+    else if (pName === "ASHAR") group.ashar += 1;
+    else if (pName === "MAGHRIB") group.maghrib += 1;
+    else if (pName === "ISYA") group.isya += 1;
+
+    if (item.marbotPresent === true) group.marbotCount += 1;
+    if (item.locationVerified) group.gpsCount += 1;
+    group.items.push(item);
+  }
+
+  for (const g of map.values()) {
+    g.items.sort((a, b) => new Date(a.attendedAt).getTime() - new Date(b.attendedAt).getTime());
+  }
+
+  const studentGroups = Array.from(map.values()).sort((a, b) => {
+    if (b.items.length !== a.items.length) return b.items.length - a.items.length;
+    if (a.nim !== "-" && b.nim !== "-") return a.nim.localeCompare(b.nim);
+    return a.fullName.localeCompare(b.fullName);
+  });
+
+  return { studentGroups, nonStudentItems };
+}
+
+const PRESENSI_DETAIL_COLUMNS: ExcelColumnDef[] = [
+  { header: "No", key: "no", type: "number", align: "center", width: 6 },
+  { header: "Kode Tiket", key: "ticketCode", type: "text", align: "center", width: 16 },
+  { header: "Nama Lengkap", key: "fullName", type: "text", align: "left", minWidth: 20, maxWidth: 28 },
+  { header: "Peran Jamaah", key: "role", type: "text", align: "center", width: 16 },
+  { header: "NIM", key: "nim", type: "text", align: "center", width: 16 },
+  { header: "Fakultas", key: "faculty", type: "text", align: "left", minWidth: 16, maxWidth: 26 },
+  { header: "Email", key: "email", type: "text", align: "left", minWidth: 20, maxWidth: 28 },
+  { header: "No WhatsApp", key: "phone", type: "text", align: "center", width: 16 },
+  { header: "Agenda Kegiatan", key: "agendaTitle", type: "text", align: "left", minWidth: 22, maxWidth: 34 },
+  { header: "Tanggal Presensi", key: "date", type: "text", align: "center", width: 16 },
+  { header: "Waktu Presensi", key: "time", type: "text", align: "center", width: 15 },
+  { header: "Verifikasi Lokasi GPS", key: "gps", type: "text", align: "center", width: 26 },
+  { header: "Status", key: "status", type: "text", align: "center", width: 14 },
+  { header: "Foto Bukti", key: "photoUrl", type: "image", align: "center", width: 18, linkLabel: "Lihat Foto" },
+];
+
+function mapPresensiRowsForExcel(items: Registration[]) {
+  return items.map((reg, idx) => {
+    const dateStr = reg.attendedAt
+      ? new Date(reg.attendedAt).toLocaleDateString("id-ID")
+      : reg.registeredAt
+      ? new Date(reg.registeredAt).toLocaleDateString("id-ID")
+      : "-";
+    const timeStr = reg.attendedAt
+      ? new Date(reg.attendedAt).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }) + " WIB"
+      : "-";
+    return {
+      no: idx + 1,
+      ticketCode: reg.ticketCode || "-",
+      fullName: reg.fullName || "-",
+      role: reg.participantRole || (reg.isUmsStudent ? "MAHASISWA" : "UMUM"),
+      nim: reg.nim || "-",
+      faculty: reg.faculty || "-",
+      email: reg.email || "-",
+      phone: reg.phone || "-",
+      agendaTitle: reg.agendaTitle || "-",
+      date: dateStr,
+      time: timeStr,
+      gps: reg.locationVerified ? "Terverifikasi di Kawasan Masjid UMS" : "Manual",
+      status: reg.status || "-",
+      photoUrl: reg.photoUrl || "-",
+    };
+  });
+}
+
+const PRAYER_DETAIL_COLUMNS: ExcelColumnDef[] = [
+  { header: "No", key: "no", type: "number", align: "center", width: 6 },
+  { header: "Kode Tiket", key: "ticketCode", type: "text", align: "center", width: 16 },
+  { header: "Waktu Shalat", key: "prayerName", type: "text", align: "center", width: 14 },
+  { header: "Masjid Kampus", key: "mosqueName", type: "text", align: "left", minWidth: 20, maxWidth: 30 },
+  { header: "Lokasi Kampus", key: "mosqueLocation", type: "text", align: "left", minWidth: 16, maxWidth: 24 },
+  { header: "Nama Jamaah", key: "fullName", type: "text", align: "left", minWidth: 18, maxWidth: 26 },
+  { header: "Kategori Jamaah", key: "role", type: "text", align: "center", width: 16 },
+  { header: "NIM", key: "nim", type: "text", align: "center", width: 16 },
+  { header: "Fakultas", key: "faculty", type: "text", align: "left", minWidth: 16, maxWidth: 24 },
+  { header: "No WhatsApp", key: "phone", type: "text", align: "center", width: 16 },
+  { header: "Tanggal", key: "date", type: "text", align: "center", width: 14 },
+  { header: "Waktu Presensi", key: "time", type: "text", align: "center", width: 15 },
+  { header: "Verifikasi GPS", key: "gps", type: "text", align: "center", width: 26 },
+  { header: "Jarak (m)", key: "distanceMeters", type: "number", align: "right", width: 12 },
+  { header: "Akurasi GPS (m)", key: "gpsAccuracyMeters", type: "number", align: "right", width: 15 },
+  { header: "Kehadiran Marbot", key: "marbotStatus", type: "text", align: "center", width: 20 },
+  { header: "Nama Marbot", key: "marbotName", type: "text", align: "left", minWidth: 16, maxWidth: 22 },
+  { header: "Keterangan Marbot", key: "marbotNotes", type: "text", align: "left", minWidth: 18, maxWidth: 28 },
+  { header: "Paraf Marbot", key: "marbotSignatureUrl", type: "image", align: "center", width: 18, linkLabel: "Lihat Paraf" },
+  { header: "Foto Bukti", key: "photoUrl", type: "image", align: "center", width: 18, linkLabel: "Lihat Foto" },
+];
+
+function mapPrayerRowsForExcel(items: PrayerAttendance[]) {
+  return items.map((item, idx) => {
+    const timeStr = item.attendedAt
+      ? new Date(item.attendedAt).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }) + " WIB"
+      : "-";
+    const marbotStatusLabel =
+      item.marbotPresent === true
+        ? "Ada Marbot & Paraf"
+        : item.marbotPresent === false
+        ? "Tidak Ada Marbot"
+        : "Belum Tercatat";
+
+    return {
+      no: idx + 1,
+      ticketCode: item.ticketCode || "-",
+      prayerName: item.prayerName || "-",
+      mosqueName: item.mosqueName || "-",
+      mosqueLocation: item.mosqueLocation || "-",
+      fullName: item.fullName || "-",
+      role: item.participantRole || "-",
+      nim: item.nim || "-",
+      faculty: item.faculty || "-",
+      phone: item.phone || "-",
+      date: item.date || "-",
+      time: timeStr,
+      gps: item.locationVerified ? "Terverifikasi di Kawasan Masjid UMS" : "Manual",
+      distanceMeters: item.distanceMeters ?? 0,
+      gpsAccuracyMeters: item.gpsAccuracyMeters ?? 0,
+      marbotStatus: marbotStatusLabel,
+      marbotName: item.marbotName || "-",
+      marbotNotes: item.marbotNotes || "-",
+      marbotSignatureUrl: item.marbotSignatureUrl || "-",
+      photoUrl: item.photoUrl || "-",
+    };
+  });
+}
+
 export default function AdminDashboardPage() {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<
@@ -262,13 +533,34 @@ export default function AdminDashboardPage() {
   const [agendas, setAgendas] = useState<Agenda[]>([]);
   const [registrations, setRegistrations] = useState<Registration[]>([]);
   const [registrationAgendaFilter, setRegistrationAgendaFilter] = useState<string>("ALL");
+  const [registrationViewMode, setRegistrationViewMode] = useState<"ALL_LOGS" | "PER_STUDENT">("ALL_LOGS");
+  const [registrationStudentSearch, setRegistrationStudentSearch] = useState<string>("");
+  const [registrationSelectedPersonKey, setRegistrationSelectedPersonKey] = useState<string>("ALL");
   const [isExportingPresensi, setIsExportingPresensi] = useState<boolean>(false);
+  const [exportingPresensiKey, setExportingPresensiKey] = useState<string | null>(null);
 
-  const exportPresensiExcel = async () => {
-    const listToExport =
+  const getFilteredRegistrationsForAction = () => {
+    let list =
       registrationAgendaFilter === "ALL"
         ? registrations
         : registrations.filter((r) => r.agendaId === registrationAgendaFilter);
+    if (registrationSelectedPersonKey !== "ALL") {
+      list = list.filter((r) => getPresensiPersonKey(r) === registrationSelectedPersonKey);
+    }
+    if (registrationStudentSearch.trim()) {
+      const q = registrationStudentSearch.trim().toLowerCase();
+      list = list.filter(
+        (r) =>
+          (r.fullName || "").toLowerCase().includes(q) ||
+          (r.nim || "").toLowerCase().includes(q) ||
+          (r.faculty || "").toLowerCase().includes(q)
+      );
+    }
+    return list;
+  };
+
+  const exportPresensiExcel = async () => {
+    const listToExport = getFilteredRegistrationsForAction();
 
     if (listToExport.length === 0) {
       alert("Tidak ada data presensi agenda untuk diunduh.");
@@ -277,78 +569,181 @@ export default function AdminDashboardPage() {
 
     setIsExportingPresensi(true);
     try {
+      const selectedAgendaObj =
+        registrationAgendaFilter === "ALL"
+          ? null
+          : agendas.find((a) => a.id === registrationAgendaFilter);
+      const agendaTitle =
+        registrationAgendaFilter === "ALL"
+          ? "Semua_Agenda"
+          : (selectedAgendaObj?.title || "Agenda").replace(/[^a-zA-Z0-9]/g, "_").substring(0, 30);
+      const todayStr = new Date().toISOString().split("T")[0];
 
-    const selectedAgendaObj =
-      registrationAgendaFilter === "ALL"
-        ? null
-        : agendas.find((a) => a.id === registrationAgendaFilter);
-    const agendaTitle =
-      registrationAgendaFilter === "ALL"
-        ? "Semua_Agenda"
-        : (selectedAgendaObj?.title || "Agenda").replace(/[^a-zA-Z0-9]/g, "_").substring(0, 30);
-    const todayStr = new Date().toISOString().split("T")[0];
+      const totalMhs = listToExport.filter((r) => r.isUmsStudent || r.participantRole === "MAHASISWA").length;
+      const totalGps = listToExport.filter((r) => r.locationVerified).length;
 
-    const totalMhs = listToExport.filter((r) => r.isUmsStudent || r.participantRole === "MAHASISWA").length;
-    const totalGps = listToExport.filter((r) => r.locationVerified).length;
-
-    await exportStyledExcel({
-      filename: `Rekap_Presensi_${agendaTitle}_${todayStr}.xlsx`,
-      sheetName: "Presensi Agenda",
-      title: "REKAP PRESENSI KEHADIRAN AGENDA & KAJIAN",
-      filterInfo: selectedAgendaObj ? `Agenda: ${selectedAgendaObj.title}` : "Semua Agenda",
-      columns: [
-        { header: "No", key: "no", type: "number", align: "center", width: 6 },
-        { header: "Kode Tiket", key: "ticketCode", type: "text", align: "center", width: 16 },
-        { header: "Nama Lengkap", key: "fullName", type: "text", align: "left", minWidth: 20, maxWidth: 28 },
-        { header: "Peran Jamaah", key: "role", type: "text", align: "center", width: 16 },
-        { header: "NIM", key: "nim", type: "text", align: "center", width: 16 },
-        { header: "Fakultas", key: "faculty", type: "text", align: "left", minWidth: 16, maxWidth: 26 },
-        { header: "Email", key: "email", type: "text", align: "left", minWidth: 20, maxWidth: 28 },
-        { header: "No WhatsApp", key: "phone", type: "text", align: "center", width: 16 },
-        { header: "Agenda Kegiatan", key: "agendaTitle", type: "text", align: "left", minWidth: 22, maxWidth: 34 },
-        { header: "Tanggal Presensi", key: "date", type: "text", align: "center", width: 16 },
-        { header: "Waktu Presensi", key: "time", type: "text", align: "center", width: 15 },
-        { header: "Verifikasi Lokasi GPS", key: "gps", type: "text", align: "center", width: 26 },
-        { header: "Status", key: "status", type: "text", align: "center", width: 14 },
-        { header: "Foto Bukti", key: "photoUrl", type: "image", align: "center", width: 18, linkLabel: "Lihat Foto" },
-      ],
-      rows: listToExport.map((reg, idx) => {
-        const dateStr = reg.attendedAt
-          ? new Date(reg.attendedAt).toLocaleDateString("id-ID")
-          : reg.registeredAt
-          ? new Date(reg.registeredAt).toLocaleDateString("id-ID")
-          : "-";
-        const timeStr = reg.attendedAt
-          ? new Date(reg.attendedAt).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }) + " WIB"
-          : "-";
-        return {
-          no: idx + 1,
-          ticketCode: reg.ticketCode || "-",
-          fullName: reg.fullName || "-",
-          role: reg.participantRole || (reg.isUmsStudent ? "MAHASISWA" : "UMUM"),
-          nim: reg.nim || "-",
-          faculty: reg.faculty || "-",
-          email: reg.email || "-",
-          phone: reg.phone || "-",
-          agendaTitle: reg.agendaTitle || "-",
-          date: dateStr,
-          time: timeStr,
-          gps: reg.locationVerified ? "Terverifikasi di Kawasan Masjid UMS" : "Manual",
-          status: reg.status || "-",
-          photoUrl: reg.photoUrl || "-",
-        };
-      }),
-      summaryRows: [
-        {
-          label: `RINGKASAN: Total ${listToExport.length} Jamaah (${totalMhs} Mahasiswa, ${listToExport.length - totalMhs} Umum/Dosen) | GPS Terverifikasi: ${totalGps}`,
-          highlight: "total",
-          values: {},
-        },
-      ],
-      statusColumnKeys: ["gps", "status"],
-    });
+      await exportStyledExcel({
+        filename: `Rekap_Presensi_Gabungan_${agendaTitle}_${todayStr}.xlsx`,
+        sheetName: "Presensi Gabungan",
+        title: "REKAP PRESENSI KEHADIRAN AGENDA & KAJIAN (GABUNGAN)",
+        filterInfo: selectedAgendaObj ? `Agenda: ${selectedAgendaObj.title}` : "Semua Agenda",
+        columns: PRESENSI_DETAIL_COLUMNS,
+        rows: mapPresensiRowsForExcel(listToExport),
+        summaryRows: [
+          {
+            label: `RINGKASAN: Total ${listToExport.length} Jamaah (${totalMhs} Mahasiswa, ${listToExport.length - totalMhs} Umum/Dosen) | GPS Terverifikasi: ${totalGps}`,
+            highlight: "total",
+            values: {},
+          },
+        ],
+        statusColumnKeys: ["gps", "status"],
+      });
     } finally {
       setIsExportingPresensi(false);
+    }
+  };
+
+  const exportPresensiPerStudentExcel = async () => {
+    const baseList =
+      registrationAgendaFilter === "ALL"
+        ? registrations
+        : registrations.filter((r) => r.agendaId === registrationAgendaFilter);
+
+    if (baseList.length === 0) {
+      alert("Tidak ada data presensi agenda untuk diunduh.");
+      return;
+    }
+
+    let { studentGroups, nonStudentItems } = groupPresensiByStudent(baseList, false);
+    if (studentGroups.length === 0) {
+      // Fallback: group all jamaah by person if no student NIM/role exists yet
+      ({ studentGroups, nonStudentItems } = groupPresensiByStudent(baseList, true));
+    }
+
+    setExportingPresensiKey("MULTI_SHEET");
+    try {
+      const selectedAgendaObj =
+        registrationAgendaFilter === "ALL"
+          ? null
+          : agendas.find((a) => a.id === registrationAgendaFilter);
+      const agendaTitle =
+        registrationAgendaFilter === "ALL"
+          ? "Semua_Agenda"
+          : (selectedAgendaObj?.title || "Agenda").replace(/[^a-zA-Z0-9]/g, "_").substring(0, 26);
+      const todayStr = new Date().toISOString().split("T")[0];
+      const filterLabel = selectedAgendaObj ? `Agenda: ${selectedAgendaObj.title}` : "Semua Agenda";
+
+      const firstDataRow = 6;
+      const lastDataRow = firstDataRow + studentGroups.length - 1;
+      const totalGpsAll = studentGroups.reduce((acc, g) => acc + g.gpsCount, 0);
+      const totalHadirAll = studentGroups.reduce((acc, g) => acc + g.items.length, 0);
+
+      const summarySheet: ExcelSheetConfig = {
+        sheetName: "Ringkasan Mahasiswa",
+        title: "REKAPITULASI KEHADIRAN AGENDA PER MAHASISWA",
+        filterInfo: `${filterLabel} | Jumlah Mahasiswa: ${studentGroups.length} orang`,
+        columns: [
+          { header: "No", key: "no", type: "number", align: "center", width: 6 },
+          { header: "NIM", key: "nim", type: "text", align: "center", width: 16 },
+          { header: "Nama Mahasiswa", key: "fullName", type: "text", align: "left", minWidth: 22, maxWidth: 30 },
+          { header: "Fakultas", key: "faculty", type: "text", align: "left", minWidth: 18, maxWidth: 28 },
+          { header: "No WhatsApp", key: "phone", type: "text", align: "center", width: 16 },
+          { header: "GPS Terverifikasi", key: "gpsCount", type: "number", align: "center", width: 18 },
+          { header: "Total Hadir", key: "total", type: "number", align: "center", width: 14 },
+          { header: "Daftar Agenda Dihadiri", key: "agendaList", type: "text", align: "left", minWidth: 28, maxWidth: 44 },
+        ],
+        rows: studentGroups.map((g, idx) => ({
+          no: idx + 1,
+          nim: g.nim,
+          fullName: g.fullName,
+          faculty: g.faculty,
+          phone: g.phone,
+          gpsCount: g.gpsCount,
+          total: g.items.length,
+          agendaList: Array.from(new Set(g.items.map((i) => i.agendaTitle).filter(Boolean))).join("; ") || "-",
+        })),
+        summaryRows: [
+          {
+            label: `TOTAL KESELURUHAN (${studentGroups.length} Mahasiswa)`,
+            highlight: "total",
+            values: {
+              gpsCount: { formula: `SUM(F${firstDataRow}:F${lastDataRow})`, result: totalGpsAll },
+              total: { formula: `SUM(G${firstDataRow}:G${lastDataRow})`, result: totalHadirAll },
+            },
+          },
+        ],
+      };
+
+      const studentSheets: ExcelSheetConfig[] = studentGroups.map((g) => ({
+        sheetName: g.nim !== "-" ? `${g.nim} - ${g.fullName}` : g.fullName,
+        title: `REKAP PRESENSI AGENDA — ${g.fullName.toUpperCase()} (${g.nim})`,
+        filterInfo: `NIM: ${g.nim} | Fakultas: ${g.faculty} | WA: ${g.phone} | ${filterLabel}`,
+        columns: PRESENSI_DETAIL_COLUMNS,
+        rows: mapPresensiRowsForExcel(g.items),
+        summaryRows: [
+          {
+            label: `TOTAL KEHADIRAN ${g.fullName.toUpperCase()}: ${g.items.length} Agenda (GPS Terverifikasi: ${g.gpsCount})`,
+            highlight: "total",
+            values: {},
+          },
+        ],
+        statusColumnKeys: ["gps", "status"],
+      }));
+
+      const sheets: ExcelSheetConfig[] = [summarySheet, ...studentSheets];
+
+      if (nonStudentItems.length > 0) {
+        sheets.push({
+          sheetName: "Dosen & Jamaah Umum",
+          title: "REKAP PRESENSI AGENDA — DOSEN, TENDIK & JAMAAH UMUM",
+          filterInfo: filterLabel,
+          columns: PRESENSI_DETAIL_COLUMNS,
+          rows: mapPresensiRowsForExcel(nonStudentItems),
+          summaryRows: [
+            {
+              label: `TOTAL DOSEN & JAMAAH UMUM: ${nonStudentItems.length} Kehadiran`,
+              highlight: "total",
+              values: {},
+            },
+          ],
+          statusColumnKeys: ["gps", "status"],
+        });
+      }
+
+      await exportStyledExcelWorkbook({
+        filename: `Rekap_Presensi_Per_Mahasiswa_${agendaTitle}_${todayStr}.xlsx`,
+        sheets,
+      });
+    } finally {
+      setExportingPresensiKey(null);
+    }
+  };
+
+  const exportSingleStudentPresensiExcel = async (group: PresensiStudentGroup) => {
+    setExportingPresensiKey(group.key);
+    try {
+      const todayStr = new Date().toISOString().split("T")[0];
+      const safeNim = group.nim !== "-" ? group.nim.replace(/[^a-zA-Z0-9]/g, "") : "Jamaah";
+      const safeName = group.fullName.replace(/[^a-zA-Z0-9]/g, "_").substring(0, 24);
+
+      await exportStyledExcel({
+        filename: `Rekap_Presensi_Agenda_${safeNim}_${safeName}_${todayStr}.xlsx`,
+        sheetName: group.nim !== "-" ? `${group.nim} - ${group.fullName}` : group.fullName,
+        title: `REKAP PRESENSI AGENDA — ${group.fullName.toUpperCase()} (${group.nim})`,
+        filterInfo: `NIM: ${group.nim} | Fakultas: ${group.faculty} | WA: ${group.phone}`,
+        columns: PRESENSI_DETAIL_COLUMNS,
+        rows: mapPresensiRowsForExcel(group.items),
+        summaryRows: [
+          {
+            label: `TOTAL KEHADIRAN ${group.fullName.toUpperCase()}: ${group.items.length} Agenda (GPS Terverifikasi: ${group.gpsCount})`,
+            highlight: "total",
+            values: {},
+          },
+        ],
+        statusColumnKeys: ["gps", "status"],
+      });
+    } finally {
+      setExportingPresensiKey(null);
     }
   };
 
@@ -357,7 +752,11 @@ export default function AdminDashboardPage() {
   const [prayerFilter, setPrayerFilter] = useState<string>("ALL");
   const [prayerMosqueFilter, setPrayerMosqueFilter] = useState<string>("ALL");
   const [prayerDateFilter, setPrayerDateFilter] = useState<string>("");
+  const [prayerViewMode, setPrayerViewMode] = useState<"ALL_LOGS" | "PER_STUDENT">("ALL_LOGS");
+  const [prayerStudentSearch, setPrayerStudentSearch] = useState<string>("");
+  const [prayerSelectedPersonKey, setPrayerSelectedPersonKey] = useState<string>("ALL");
   const [isExportingPrayer, setIsExportingPrayer] = useState<boolean>(false);
+  const [exportingPrayerKey, setExportingPrayerKey] = useState<string | null>(null);
 
   // Modal Paraf & Cek Kehadiran Marbot di Admin
   const [parafTarget, setParafTarget] = useState<PrayerAttendance | null>(null);
@@ -515,7 +914,7 @@ export default function AdminDashboardPage() {
     }
   };
 
-  const exportPrayerExcel = async () => {
+  const getBaseFilteredPrayers = () => {
     let list = prayerAttendances;
     if (prayerFilter !== "ALL") {
       list = list.filter((p) => p.prayerName.toUpperCase() === prayerFilter.toUpperCase());
@@ -526,6 +925,23 @@ export default function AdminDashboardPage() {
     if (prayerDateFilter) {
       list = list.filter((p) => p.date === prayerDateFilter);
     }
+    return list;
+  };
+
+  const exportPrayerExcel = async () => {
+    let list = getBaseFilteredPrayers();
+    if (prayerSelectedPersonKey !== "ALL") {
+      list = list.filter((p) => getPrayerPersonKey(p) === prayerSelectedPersonKey);
+    }
+    if (prayerStudentSearch.trim()) {
+      const q = prayerStudentSearch.trim().toLowerCase();
+      list = list.filter(
+        (p) =>
+          (p.fullName || "").toLowerCase().includes(q) ||
+          (p.nim || "").toLowerCase().includes(q) ||
+          (p.faculty || "").toLowerCase().includes(q)
+      );
+    }
 
     if (list.length === 0) {
       alert("Tidak ada data absensi shalat untuk diunduh.");
@@ -534,88 +950,194 @@ export default function AdminDashboardPage() {
 
     setIsExportingPrayer(true);
     try {
+      const todayStr = new Date().toISOString().split("T")[0];
+      const filterParts: string[] = [];
+      if (prayerFilter !== "ALL") filterParts.push(`Shalat: ${prayerFilter}`);
+      if (prayerMosqueFilter !== "ALL") filterParts.push(`Masjid: ${list[0]?.mosqueName || prayerMosqueFilter}`);
+      if (prayerDateFilter) filterParts.push(`Tanggal: ${prayerDateFilter}`);
+      if (prayerSelectedPersonKey !== "ALL" && list[0]) {
+        filterParts.push(`Jamaah: ${list[0].fullName} (${list[0].nim || "-"})`);
+      }
 
-    const todayStr = new Date().toISOString().split("T")[0];
-    const filterParts: string[] = [];
-    if (prayerFilter !== "ALL") filterParts.push(`Shalat: ${prayerFilter}`);
-    if (prayerMosqueFilter !== "ALL") filterParts.push(`Masjid: ${list[0]?.mosqueName || prayerMosqueFilter}`);
-    if (prayerDateFilter) filterParts.push(`Tanggal: ${prayerDateFilter}`);
+      const totalMarbot = list.filter((i) => i.marbotPresent === true).length;
+      const totalGps = list.filter((i) => i.locationVerified).length;
 
-    const totalMarbot = list.filter((i) => i.marbotPresent === true).length;
-    const totalGps = list.filter((i) => i.locationVerified).length;
-
-    await exportStyledExcel({
-      filename: `Rekap_Absensi_Shalat_Berjamaah_${prayerFilter}_${todayStr}.xlsx`,
-      sheetName: "Absensi Shalat",
-      title: "REKAP ABSENSI SHALAT BERJAMAAH MASJID KAMPUS UMS",
-      filterInfo: filterParts.length > 0 ? filterParts.join(", ") : "Semua Waktu & Masjid",
-      columns: [
-        { header: "No", key: "no", type: "number", align: "center", width: 6 },
-        { header: "Kode Tiket", key: "ticketCode", type: "text", align: "center", width: 16 },
-        { header: "Waktu Shalat", key: "prayerName", type: "text", align: "center", width: 14 },
-        { header: "Masjid Kampus", key: "mosqueName", type: "text", align: "left", minWidth: 20, maxWidth: 30 },
-        { header: "Lokasi Kampus", key: "mosqueLocation", type: "text", align: "left", minWidth: 16, maxWidth: 24 },
-        { header: "Nama Jamaah", key: "fullName", type: "text", align: "left", minWidth: 18, maxWidth: 26 },
-        { header: "Kategori Jamaah", key: "role", type: "text", align: "center", width: 16 },
-        { header: "NIM", key: "nim", type: "text", align: "center", width: 16 },
-        { header: "Fakultas", key: "faculty", type: "text", align: "left", minWidth: 16, maxWidth: 24 },
-        { header: "No WhatsApp", key: "phone", type: "text", align: "center", width: 16 },
-        { header: "Tanggal", key: "date", type: "text", align: "center", width: 14 },
-        { header: "Waktu Presensi", key: "time", type: "text", align: "center", width: 15 },
-        { header: "Verifikasi GPS", key: "gps", type: "text", align: "center", width: 26 },
-        { header: "Jarak (m)", key: "distanceMeters", type: "number", align: "right", width: 12 },
-        { header: "Akurasi GPS (m)", key: "gpsAccuracyMeters", type: "number", align: "right", width: 15 },
-        { header: "Kehadiran Marbot", key: "marbotStatus", type: "text", align: "center", width: 20 },
-        { header: "Nama Marbot", key: "marbotName", type: "text", align: "left", minWidth: 16, maxWidth: 22 },
-        { header: "Keterangan Marbot", key: "marbotNotes", type: "text", align: "left", minWidth: 18, maxWidth: 28 },
-        { header: "Paraf Marbot", key: "marbotSignatureUrl", type: "image", align: "center", width: 18, linkLabel: "Lihat Paraf" },
-        { header: "Foto Bukti", key: "photoUrl", type: "image", align: "center", width: 18, linkLabel: "Lihat Foto" },
-      ],
-      rows: list.map((item, idx) => {
-        const timeStr = item.attendedAt
-          ? new Date(item.attendedAt).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }) + " WIB"
-          : "-";
-        const marbotStatusLabel =
-          item.marbotPresent === true
-            ? "Ada Marbot & Paraf"
-            : item.marbotPresent === false
-            ? "Tidak Ada Marbot"
-            : "Belum Tercatat";
-
-        return {
-          no: idx + 1,
-          ticketCode: item.ticketCode || "-",
-          prayerName: item.prayerName || "-",
-          mosqueName: item.mosqueName || "-",
-          mosqueLocation: item.mosqueLocation || "-",
-          fullName: item.fullName || "-",
-          role: item.participantRole || "-",
-          nim: item.nim || "-",
-          faculty: item.faculty || "-",
-          phone: item.phone || "-",
-          date: item.date || "-",
-          time: timeStr,
-          gps: item.locationVerified ? "Terverifikasi di Kawasan Masjid UMS" : "Manual",
-          distanceMeters: item.distanceMeters ?? 0,
-          gpsAccuracyMeters: item.gpsAccuracyMeters ?? 0,
-          marbotStatus: marbotStatusLabel,
-          marbotName: item.marbotName || "-",
-          marbotNotes: item.marbotNotes || "-",
-          marbotSignatureUrl: item.marbotSignatureUrl || "-",
-          photoUrl: item.photoUrl || "-",
-        };
-      }),
-      summaryRows: [
-        {
-          label: `RINGKASAN: Total ${list.length} Absensi | Ada Marbot & Paraf: ${totalMarbot} | GPS Terverifikasi: ${totalGps}`,
-          highlight: "total",
-          values: {},
-        },
-      ],
-      statusColumnKeys: ["gps", "marbotStatus"],
-    });
+      await exportStyledExcel({
+        filename: `Rekap_Absensi_Shalat_Gabungan_${prayerFilter}_${todayStr}.xlsx`,
+        sheetName: "Absensi Shalat Gabungan",
+        title: "REKAP ABSENSI SHALAT BERJAMAAH MASJID KAMPUS UMS (GABUNGAN)",
+        filterInfo: filterParts.length > 0 ? filterParts.join(", ") : "Semua Waktu & Masjid",
+        columns: PRAYER_DETAIL_COLUMNS,
+        rows: mapPrayerRowsForExcel(list),
+        summaryRows: [
+          {
+            label: `RINGKASAN: Total ${list.length} Absensi | Ada Marbot & Paraf: ${totalMarbot} | GPS Terverifikasi: ${totalGps}`,
+            highlight: "total",
+            values: {},
+          },
+        ],
+        statusColumnKeys: ["gps", "marbotStatus"],
+      });
     } finally {
       setIsExportingPrayer(false);
+    }
+  };
+
+  const exportPrayerPerStudentExcel = async () => {
+    const baseList = getBaseFilteredPrayers();
+    if (baseList.length === 0) {
+      alert("Tidak ada data absensi shalat untuk diunduh.");
+      return;
+    }
+
+    let { studentGroups, nonStudentItems } = groupPrayerByStudent(baseList, false);
+    if (studentGroups.length === 0) {
+      ({ studentGroups, nonStudentItems } = groupPrayerByStudent(baseList, true));
+    }
+
+    setExportingPrayerKey("MULTI_SHEET");
+    try {
+      const todayStr = new Date().toISOString().split("T")[0];
+      const filterParts: string[] = [];
+      if (prayerFilter !== "ALL") filterParts.push(`Shalat: ${prayerFilter}`);
+      if (prayerMosqueFilter !== "ALL") filterParts.push(`Masjid: ${baseList[0]?.mosqueName || prayerMosqueFilter}`);
+      if (prayerDateFilter) filterParts.push(`Tanggal: ${prayerDateFilter}`);
+      const filterLabel = filterParts.length > 0 ? filterParts.join(", ") : "Semua Waktu & Masjid";
+
+      const firstDataRow = 6;
+      const lastDataRow = firstDataRow + studentGroups.length - 1;
+
+      const sumSubuh = studentGroups.reduce((a, g) => a + g.subuh, 0);
+      const sumDzuhur = studentGroups.reduce((a, g) => a + g.dzuhur, 0);
+      const sumAshar = studentGroups.reduce((a, g) => a + g.ashar, 0);
+      const sumMaghrib = studentGroups.reduce((a, g) => a + g.maghrib, 0);
+      const sumIsya = studentGroups.reduce((a, g) => a + g.isya, 0);
+      const sumMarbot = studentGroups.reduce((a, g) => a + g.marbotCount, 0);
+      const sumGps = studentGroups.reduce((a, g) => a + g.gpsCount, 0);
+      const sumTotal = studentGroups.reduce((a, g) => a + g.items.length, 0);
+
+      const summarySheet: ExcelSheetConfig = {
+        sheetName: "Ringkasan Mahasiswa",
+        title: "REKAPITULASI ABSENSI SHALAT BERJAMAAH PER MAHASISWA",
+        filterInfo: `${filterLabel} | Jumlah Mahasiswa: ${studentGroups.length} orang`,
+        columns: [
+          { header: "No", key: "no", type: "number", align: "center", width: 6 },
+          { header: "NIM", key: "nim", type: "text", align: "center", width: 16 },
+          { header: "Nama Mahasiswa", key: "fullName", type: "text", align: "left", minWidth: 22, maxWidth: 30 },
+          { header: "Fakultas", key: "faculty", type: "text", align: "left", minWidth: 18, maxWidth: 26 },
+          { header: "No WhatsApp", key: "phone", type: "text", align: "center", width: 16 },
+          { header: "Subuh", key: "subuh", type: "number", align: "center", width: 10 },
+          { header: "Dzuhur", key: "dzuhur", type: "number", align: "center", width: 10 },
+          { header: "Ashar", key: "ashar", type: "number", align: "center", width: 10 },
+          { header: "Maghrib", key: "maghrib", type: "number", align: "center", width: 11 },
+          { header: "Isya", key: "isya", type: "number", align: "center", width: 10 },
+          { header: "Paraf Marbot", key: "marbotCount", type: "number", align: "center", width: 15 },
+          { header: "GPS Valid", key: "gpsCount", type: "number", align: "center", width: 13 },
+          { header: "Total Hadir", key: "total", type: "number", align: "center", width: 14 },
+        ],
+        rows: studentGroups.map((g, idx) => ({
+          no: idx + 1,
+          nim: g.nim,
+          fullName: g.fullName,
+          faculty: g.faculty,
+          phone: g.phone,
+          subuh: g.subuh,
+          dzuhur: g.dzuhur,
+          ashar: g.ashar,
+          maghrib: g.maghrib,
+          isya: g.isya,
+          marbotCount: g.marbotCount,
+          gpsCount: g.gpsCount,
+          total: g.items.length,
+        })),
+        summaryRows: [
+          {
+            label: `TOTAL KESELURUHAN (${studentGroups.length} Mahasiswa)`,
+            highlight: "total",
+            values: {
+              subuh: { formula: `SUM(F${firstDataRow}:F${lastDataRow})`, result: sumSubuh },
+              dzuhur: { formula: `SUM(G${firstDataRow}:G${lastDataRow})`, result: sumDzuhur },
+              ashar: { formula: `SUM(H${firstDataRow}:H${lastDataRow})`, result: sumAshar },
+              maghrib: { formula: `SUM(I${firstDataRow}:I${lastDataRow})`, result: sumMaghrib },
+              isya: { formula: `SUM(J${firstDataRow}:J${lastDataRow})`, result: sumIsya },
+              marbotCount: { formula: `SUM(K${firstDataRow}:K${lastDataRow})`, result: sumMarbot },
+              gpsCount: { formula: `SUM(L${firstDataRow}:L${lastDataRow})`, result: sumGps },
+              total: { formula: `SUM(M${firstDataRow}:M${lastDataRow})`, result: sumTotal },
+            },
+          },
+        ],
+      };
+
+      const studentSheets: ExcelSheetConfig[] = studentGroups.map((g) => ({
+        sheetName: g.nim !== "-" ? `${g.nim} - ${g.fullName}` : g.fullName,
+        title: `REKAP ABSENSI SHALAT BERJAMAAH — ${g.fullName.toUpperCase()} (${g.nim})`,
+        filterInfo: `NIM: ${g.nim} | Fakultas: ${g.faculty} | WA: ${g.phone} | ${filterLabel}`,
+        columns: PRAYER_DETAIL_COLUMNS,
+        rows: mapPrayerRowsForExcel(g.items),
+        summaryRows: [
+          {
+            label: `RINGKASAN ${g.fullName.toUpperCase()}: Total ${g.items.length}x Shalat (Subuh: ${g.subuh}, Dzuhur: ${g.dzuhur}, Ashar: ${g.ashar}, Maghrib: ${g.maghrib}, Isya: ${g.isya}) | Paraf Marbot: ${g.marbotCount}`,
+            highlight: "total",
+            values: {},
+          },
+        ],
+        statusColumnKeys: ["gps", "marbotStatus"],
+      }));
+
+      const sheets: ExcelSheetConfig[] = [summarySheet, ...studentSheets];
+
+      if (nonStudentItems.length > 0) {
+        sheets.push({
+          sheetName: "Dosen & Jamaah Umum",
+          title: "REKAP ABSENSI SHALAT BERJAMAAH — DOSEN, TENDIK & JAMAAH UMUM",
+          filterInfo: filterLabel,
+          columns: PRAYER_DETAIL_COLUMNS,
+          rows: mapPrayerRowsForExcel(nonStudentItems),
+          summaryRows: [
+            {
+              label: `TOTAL DOSEN & JAMAAH UMUM: ${nonStudentItems.length} Absensi`,
+              highlight: "total",
+              values: {},
+            },
+          ],
+          statusColumnKeys: ["gps", "marbotStatus"],
+        });
+      }
+
+      await exportStyledExcelWorkbook({
+        filename: `Rekap_Absensi_Shalat_Per_Mahasiswa_${prayerFilter}_${todayStr}.xlsx`,
+        sheets,
+      });
+    } finally {
+      setExportingPrayerKey(null);
+    }
+  };
+
+  const exportSingleStudentPrayerExcel = async (group: PrayerStudentGroup) => {
+    setExportingPrayerKey(group.key);
+    try {
+      const todayStr = new Date().toISOString().split("T")[0];
+      const safeNim = group.nim !== "-" ? group.nim.replace(/[^a-zA-Z0-9]/g, "") : "Jamaah";
+      const safeName = group.fullName.replace(/[^a-zA-Z0-9]/g, "_").substring(0, 24);
+
+      await exportStyledExcel({
+        filename: `Rekap_Shalat_${safeNim}_${safeName}_${todayStr}.xlsx`,
+        sheetName: group.nim !== "-" ? `${group.nim} - ${group.fullName}` : group.fullName,
+        title: `REKAP ABSENSI SHALAT BERJAMAAH — ${group.fullName.toUpperCase()} (${group.nim})`,
+        filterInfo: `NIM: ${group.nim} | Fakultas: ${group.faculty} | WA: ${group.phone}`,
+        columns: PRAYER_DETAIL_COLUMNS,
+        rows: mapPrayerRowsForExcel(group.items),
+        summaryRows: [
+          {
+            label: `RINGKASAN ${group.fullName.toUpperCase()}: Total ${group.items.length}x Shalat (Subuh: ${group.subuh}, Dzuhur: ${group.dzuhur}, Ashar: ${group.ashar}, Maghrib: ${group.maghrib}, Isya: ${group.isya}) | Paraf Marbot: ${group.marbotCount}`,
+            highlight: "total",
+            values: {},
+          },
+        ],
+        statusColumnKeys: ["gps", "marbotStatus"],
+      });
+    } finally {
+      setExportingPrayerKey(null);
     }
   };
   const [systemStatus, setSystemStatus] = useState<{ firebaseConfigured: boolean; imgbbConfigured?: boolean; blobConfigured?: boolean } | null>(null);
@@ -4940,14 +5462,37 @@ Ma'asyiral Muslimin Jamaah Shalat Jumat yang Dirahmati Allah,
 
         {/* Tab 4: REGISTRATIONS (Presensi Kehadiran Agenda Terpisah Per Kegiatan + Download Excel) */}
         {activeTab === "REGISTRATIONS" && (() => {
-          const filteredRegistrations = registrationAgendaFilter === "ALL"
-            ? registrations
-            : registrations.filter((r) => r.agendaId === registrationAgendaFilter);
-          
-          const regTotal = filteredRegistrations.length;
-          const regMahasiswa = filteredRegistrations.filter((r) => r.isUmsStudent || r.participantRole === "MAHASISWA").length;
+          const baseAgendaRegistrations =
+            registrationAgendaFilter === "ALL"
+              ? registrations
+              : registrations.filter((r) => r.agendaId === registrationAgendaFilter);
+
+          const { studentGroups: allPresensiStudentGroups } = groupPresensiByStudent(
+            baseAgendaRegistrations,
+            false
+          );
+          const searchQ = registrationStudentSearch.trim().toLowerCase();
+          const visiblePresensiStudentGroups = searchQ
+            ? allPresensiStudentGroups.filter(
+                (g) =>
+                  g.fullName.toLowerCase().includes(searchQ) ||
+                  g.nim.toLowerCase().includes(searchQ) ||
+                  g.faculty.toLowerCase().includes(searchQ)
+              )
+            : allPresensiStudentGroups;
+
+          const filteredRegistrations = getFilteredRegistrationsForAction();
+          const selectedPresensiStudent =
+            registrationSelectedPersonKey === "ALL"
+              ? null
+              : allPresensiStudentGroups.find((g) => g.key === registrationSelectedPersonKey) || null;
+
+          const regTotal = baseAgendaRegistrations.length;
+          const regMahasiswa = baseAgendaRegistrations.filter(
+            (r) => r.isUmsStudent || r.participantRole === "MAHASISWA"
+          ).length;
           const regUmum = regTotal - regMahasiswa;
-          const regGps = filteredRegistrations.filter((r) => r.locationVerified).length;
+          const regGps = baseAgendaRegistrations.filter((r) => r.locationVerified).length;
 
           return (
             <div className="space-y-5">
@@ -4956,7 +5501,7 @@ Ma'asyiral Muslimin Jamaah Shalat Jumat yang Dirahmati Allah,
                 <div>
                   <h2 className="text-lg font-bold text-stone-900 font-serif">Data Presensi Kehadiran Agenda & Kajian</h2>
                   <p className="text-xs text-stone-500 mt-0.5">
-                    Data kehadiran jamaah dipisahkan per agenda kegiatan untuk mempermudah rekapitulasi takmir
+                    Data kehadiran jamaah dipisahkan per agenda maupun per mahasiswa untuk mempermudah rekapitulasi takmir
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
@@ -4971,12 +5516,27 @@ Ma'asyiral Muslimin Jamaah Shalat Jumat yang Dirahmati Allah,
                   </Link>
                   <button
                     type="button"
+                    onClick={exportPresensiPerStudentExcel}
+                    disabled={exportingPresensiKey !== null || isExportingPresensi}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-amber-500 hover:bg-amber-600 disabled:opacity-60 text-stone-950 text-xs font-extrabold shadow-sm transition-all whitespace-nowrap cursor-pointer active:scale-95"
+                    title="Unduh 1 file Excel di mana setiap mahasiswa memiliki Sheet sendiri-sendiri + Sheet Ringkasan"
+                  >
+                    <Users className="w-3.5 h-3.5 text-stone-950" />
+                    <span>
+                      {exportingPresensiKey === "MULTI_SHEET"
+                        ? "Menyiapkan Sheet..."
+                        : "Excel Per Mahasiswa (.xlsx)"}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={exportPresensiExcel}
-                    disabled={isExportingPresensi}
+                    disabled={isExportingPresensi || exportingPresensiKey !== null}
                     className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-bold shadow-sm transition-all whitespace-nowrap cursor-pointer active:scale-95"
+                    title="Unduh seluruh data dalam 1 tabel gabungan"
                   >
                     <Download className="w-3.5 h-3.5 text-emerald-100" />
-                    <span>{isExportingPresensi ? "Menyiapkan Excel..." : "Download Excel (.xlsx)"}</span>
+                    <span>{isExportingPresensi ? "Menyiapkan Excel..." : "Excel Gabungan (.xlsx)"}</span>
                   </button>
                 </div>
               </div>
@@ -5029,7 +5589,210 @@ Ma'asyiral Muslimin Jamaah Shalat Jumat yang Dirahmati Allah,
                 </div>
               </div>
 
-              {/* List Container */}
+              {/* Mode Tampilan (Semua Riwayat vs Rekap Per Mahasiswa) & Pencarian */}
+              <div className="bg-white p-3.5 rounded-2xl border border-stone-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="inline-flex items-center p-1 rounded-xl bg-stone-100 border border-stone-200 self-start">
+                  <button
+                    type="button"
+                    onClick={() => setRegistrationViewMode("ALL_LOGS")}
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                      registrationViewMode === "ALL_LOGS"
+                        ? "bg-[#003B73] text-white shadow-2xs"
+                        : "text-stone-600 hover:text-stone-900"
+                    }`}
+                  >
+                    Semua Riwayat ({filteredRegistrations.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRegistrationSelectedPersonKey("ALL");
+                      setRegistrationViewMode("PER_STUDENT");
+                    }}
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                      registrationViewMode === "PER_STUDENT"
+                        ? "bg-amber-400 text-stone-950 shadow-2xs font-extrabold"
+                        : "text-stone-600 hover:text-stone-900"
+                    }`}
+                  >
+                    Rekap Per Mahasiswa ({allPresensiStudentGroups.length} Mhs)
+                  </button>
+                </div>
+
+                <div className="relative flex-1 sm:max-w-xs">
+                  <Search className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={registrationStudentSearch}
+                    onChange={(e) => setRegistrationStudentSearch(e.target.value)}
+                    placeholder="Cari nama / NIM / fakultas..."
+                    className="w-full pl-8 pr-8 py-2 rounded-xl bg-stone-50 border border-stone-300 text-xs text-stone-900 focus:outline-none focus:border-[#003B73]"
+                  />
+                  {registrationStudentSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setRegistrationStudentSearch("")}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {selectedPresensiStudent && registrationViewMode === "ALL_LOGS" && (
+                <div className="px-4 py-2.5 rounded-xl bg-sky-50 border border-sky-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-sky-900 font-semibold">
+                    Menampilkan riwayat khusus mahasiswa:{" "}
+                    <strong>{selectedPresensiStudent.fullName}</strong> ({selectedPresensiStudent.nim})
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => exportSingleStudentPresensiExcel(selectedPresensiStudent)}
+                      disabled={exportingPresensiKey !== null}
+                      className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold cursor-pointer"
+                    >
+                      <Download className="w-3 h-3" />
+                      <span>Unduh Excel Mahasiswa Ini</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRegistrationSelectedPersonKey("ALL")}
+                      className="px-3 py-1 rounded-full bg-white hover:bg-stone-100 border border-sky-300 text-sky-800 text-[11px] font-bold cursor-pointer"
+                    >
+                      Tampilkan Semua
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {registrationViewMode === "PER_STUDENT" ? (
+                <div className="rounded-3xl bg-white border border-stone-200 overflow-hidden shadow-sm">
+                  {/* Mobile Per-Student View */}
+                  <div className="block md:hidden divide-y divide-stone-100">
+                    {visiblePresensiStudentGroups.length === 0 ? (
+                      <div className="p-8 text-center text-stone-400 text-xs">
+                        Belum ada data presensi mahasiswa untuk filter ini.
+                      </div>
+                    ) : (
+                      visiblePresensiStudentGroups.map((g, idx) => (
+                        <div key={g.key} className="p-4 space-y-2.5 bg-white">
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <span className="text-[10px] font-mono font-bold text-sky-700 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-full">
+                                #{idx + 1} • {g.nim}
+                              </span>
+                              <h4 className="font-bold text-stone-900 text-sm mt-1">{g.fullName}</h4>
+                              <p className="text-[11px] text-stone-500">{g.faculty}</p>
+                            </div>
+                            <span className="px-2.5 py-1 rounded-xl bg-[#003B73] text-white text-xs font-extrabold font-mono shrink-0">
+                              {g.items.length}x Hadir
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRegistrationSelectedPersonKey(g.key);
+                                setRegistrationViewMode("ALL_LOGS");
+                              }}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 text-[11px] font-bold cursor-pointer"
+                            >
+                              <Eye className="w-3 h-3" />
+                              <span>Lihat Riwayat</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => exportSingleStudentPresensiExcel(g)}
+                              disabled={exportingPresensiKey !== null}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-[11px] font-bold cursor-pointer"
+                            >
+                              <Download className="w-3 h-3" />
+                              <span>
+                                {exportingPresensiKey === g.key ? "Mengunduh..." : "Unduh Excel (.xlsx)"}
+                              </span>
+                            </button>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+
+                  {/* Desktop Per-Student Table */}
+                  <div className="hidden md:block overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-stone-200 text-stone-500 uppercase text-[10px] tracking-wider bg-[#FAF8F5]">
+                          <th className="py-3.5 px-4 font-semibold w-12 text-center">No</th>
+                          <th className="py-3.5 px-4 font-semibold">NIM</th>
+                          <th className="py-3.5 px-4 font-semibold">Nama Mahasiswa</th>
+                          <th className="py-3.5 px-4 font-semibold">Fakultas</th>
+                          <th className="py-3.5 px-4 font-semibold text-center">GPS Valid</th>
+                          <th className="py-3.5 px-4 font-semibold text-center">Total Hadir</th>
+                          <th className="py-3.5 px-4 font-semibold text-right">Rekap Individu</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-stone-100 font-medium">
+                        {visiblePresensiStudentGroups.length === 0 ? (
+                          <tr>
+                            <td colSpan={7} className="py-8 text-center text-stone-400 text-xs">
+                              Belum ada data presensi mahasiswa untuk filter ini.
+                            </td>
+                          </tr>
+                        ) : (
+                          visiblePresensiStudentGroups.map((g, idx) => (
+                            <tr key={g.key} className="hover:bg-stone-50">
+                              <td className="py-3.5 px-4 text-center text-stone-400 font-mono">{idx + 1}</td>
+                              <td className="py-3.5 px-4 font-mono font-bold text-sky-800">{g.nim}</td>
+                              <td className="py-3.5 px-4 text-stone-900 font-semibold">{g.fullName}</td>
+                              <td className="py-3.5 px-4 text-stone-600">{g.faculty}</td>
+                              <td className="py-3.5 px-4 text-center">
+                                <span className="px-2.5 py-0.5 rounded-full text-[10px] bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">
+                                  {g.gpsCount}x Valid
+                                </span>
+                              </td>
+                              <td className="py-3.5 px-4 text-center">
+                                <span className="px-2.5 py-1 rounded-lg bg-[#003B73]/10 text-[#003B73] font-mono font-extrabold text-xs">
+                                  {g.items.length} Agenda
+                                </span>
+                              </td>
+                              <td className="py-3.5 px-4 text-right">
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setRegistrationSelectedPersonKey(g.key);
+                                      setRegistrationViewMode("ALL_LOGS");
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 text-[11px] font-bold transition-colors cursor-pointer"
+                                  >
+                                    <Eye className="w-3 h-3" />
+                                    <span>Detail</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => exportSingleStudentPresensiExcel(g)}
+                                    disabled={exportingPresensiKey !== null}
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-[11px] font-bold transition-colors cursor-pointer"
+                                    title={`Unduh file Excel khusus untuk ${g.fullName}`}
+                                  >
+                                    <Download className="w-3 h-3" />
+                                    <span>
+                                      {exportingPresensiKey === g.key ? "Mengunduh..." : "Unduh .xlsx"}
+                                    </span>
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ) : (
+              /* List Container */
               <div className="rounded-3xl bg-white border border-stone-200 overflow-hidden shadow-sm">
                 {/* Mobile Card View (Phone screens: Android & iOS) */}
                 <div className="block md:hidden divide-y divide-stone-100">
@@ -5181,22 +5944,45 @@ Ma'asyiral Muslimin Jamaah Shalat Jumat yang Dirahmati Allah,
                   </table>
                 </div>
               </div>
+              )}
             </div>
           );
         })()}
 
         {/* Tab 5: ABSENSI_SHALAT (Absensi Shalat Berjamaah Subuh s.d. Isya) */}
         {activeTab === "ABSENSI_SHALAT" && (() => {
-          let filtered = prayerAttendances;
-          if (prayerFilter !== "ALL") {
-            filtered = filtered.filter((p) => p.prayerName.toUpperCase() === prayerFilter.toUpperCase());
+          const baseFilteredPrayers = getBaseFilteredPrayers();
+          const { studentGroups: allPrayerStudentGroups } = groupPrayerByStudent(
+            baseFilteredPrayers,
+            false
+          );
+          const prayerSearchQ = prayerStudentSearch.trim().toLowerCase();
+          const visiblePrayerStudentGroups = prayerSearchQ
+            ? allPrayerStudentGroups.filter(
+                (g) =>
+                  g.fullName.toLowerCase().includes(prayerSearchQ) ||
+                  g.nim.toLowerCase().includes(prayerSearchQ) ||
+                  g.faculty.toLowerCase().includes(prayerSearchQ)
+              )
+            : allPrayerStudentGroups;
+
+          let filtered = baseFilteredPrayers;
+          if (prayerSelectedPersonKey !== "ALL") {
+            filtered = filtered.filter((p) => getPrayerPersonKey(p) === prayerSelectedPersonKey);
           }
-          if (prayerMosqueFilter !== "ALL") {
-            filtered = filtered.filter((p) => p.mosqueId === prayerMosqueFilter);
+          if (prayerSearchQ) {
+            filtered = filtered.filter(
+              (p) =>
+                (p.fullName || "").toLowerCase().includes(prayerSearchQ) ||
+                (p.nim || "").toLowerCase().includes(prayerSearchQ) ||
+                (p.faculty || "").toLowerCase().includes(prayerSearchQ)
+            );
           }
-          if (prayerDateFilter) {
-            filtered = filtered.filter((p) => p.date === prayerDateFilter);
-          }
+
+          const selectedPrayerStudent =
+            prayerSelectedPersonKey === "ALL"
+              ? null
+              : allPrayerStudentGroups.find((g) => g.key === prayerSelectedPersonKey) || null;
 
           const countSubuh = prayerAttendances.filter((p) => p.prayerName === "SUBUH").length;
           const countDzuhur = prayerAttendances.filter((p) => p.prayerName === "DZUHUR").length;
@@ -5211,7 +5997,7 @@ Ma'asyiral Muslimin Jamaah Shalat Jumat yang Dirahmati Allah,
                 <div>
                   <h2 className="text-lg font-bold text-stone-900 font-serif">Absensi Shalat Berjamaah (Subuh s.d. Isya)</h2>
                   <p className="text-xs text-stone-500 mt-0.5">
-                    Rekapitulasi kehadiran jamaah shalat fardhu 5 waktu dengan verifikasi lokasi GPS resmi di 6 masjid kampus UMS
+                    Rekapitulasi kehadiran shalat fardhu 5 waktu (tersedia rekap terpisah per mahasiswa maupun gabungan)
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 self-start md:self-auto">
@@ -5225,12 +6011,27 @@ Ma'asyiral Muslimin Jamaah Shalat Jumat yang Dirahmati Allah,
                   </Link>
                   <button
                     type="button"
+                    onClick={exportPrayerPerStudentExcel}
+                    disabled={exportingPrayerKey !== null || isExportingPrayer}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-amber-500 hover:bg-amber-600 disabled:opacity-60 text-stone-950 text-xs font-extrabold shadow-sm transition-all whitespace-nowrap cursor-pointer active:scale-95"
+                    title="Unduh 1 file Excel di mana tiap mahasiswa memiliki Sheet sendiri-sendiri + Sheet Ringkasan"
+                  >
+                    <Users className="w-3.5 h-3.5 text-stone-950" />
+                    <span>
+                      {exportingPrayerKey === "MULTI_SHEET"
+                        ? "Menyiapkan Sheet..."
+                        : "Excel Per Mahasiswa (.xlsx)"}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={exportPrayerExcel}
-                    disabled={isExportingPrayer}
+                    disabled={isExportingPrayer || exportingPrayerKey !== null}
                     className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-bold shadow-sm transition-all whitespace-nowrap cursor-pointer active:scale-95"
+                    title="Unduh seluruh data dalam 1 tabel gabungan"
                   >
                     <Download className="w-3.5 h-3.5 text-emerald-100" />
-                    <span>{isExportingPrayer ? "Menyiapkan Excel..." : "Download Excel (.xlsx)"}</span>
+                    <span>{isExportingPrayer ? "Menyiapkan Excel..." : "Excel Gabungan (.xlsx)"}</span>
                   </button>
                   {prayerAttendances.length > 0 && (
                     <button
@@ -5363,7 +6164,240 @@ Ma'asyiral Muslimin Jamaah Shalat Jumat yang Dirahmati Allah,
                 </div>
               </div>
 
-              {/* Data List Container */}
+              {/* Mode Tampilan (Semua Riwayat vs Rekap Per Mahasiswa) & Pencarian */}
+              <div className="bg-white p-3.5 rounded-2xl border border-stone-200 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="inline-flex items-center p-1 rounded-xl bg-stone-100 border border-stone-200 self-start">
+                  <button
+                    type="button"
+                    onClick={() => setPrayerViewMode("ALL_LOGS")}
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                      prayerViewMode === "ALL_LOGS"
+                        ? "bg-[#003B73] text-white shadow-2xs"
+                        : "text-stone-600 hover:text-stone-900"
+                    }`}
+                  >
+                    Semua Riwayat ({filtered.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPrayerSelectedPersonKey("ALL");
+                      setPrayerViewMode("PER_STUDENT");
+                    }}
+                    className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                      prayerViewMode === "PER_STUDENT"
+                        ? "bg-amber-400 text-stone-950 shadow-2xs font-extrabold"
+                        : "text-stone-600 hover:text-stone-900"
+                    }`}
+                  >
+                    Rekap Per Mahasiswa ({allPrayerStudentGroups.length} Mhs)
+                  </button>
+                </div>
+
+                <div className="relative flex-1 sm:max-w-xs">
+                  <Search className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={prayerStudentSearch}
+                    onChange={(e) => setPrayerStudentSearch(e.target.value)}
+                    placeholder="Cari nama / NIM / fakultas..."
+                    className="w-full pl-8 pr-8 py-2 rounded-xl bg-stone-50 border border-stone-300 text-xs text-stone-900 focus:outline-none focus:border-[#003B73]"
+                  />
+                  {prayerStudentSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setPrayerStudentSearch("")}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-700 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {selectedPrayerStudent && prayerViewMode === "ALL_LOGS" && (
+                <div className="px-4 py-2.5 rounded-xl bg-sky-50 border border-sky-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-sky-900 font-semibold">
+                    Menampilkan riwayat khusus mahasiswa:{" "}
+                    <strong>{selectedPrayerStudent.fullName}</strong> ({selectedPrayerStudent.nim})
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => exportSingleStudentPrayerExcel(selectedPrayerStudent)}
+                      disabled={exportingPrayerKey !== null}
+                      className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-emerald-700 hover:bg-emerald-800 text-white text-[11px] font-bold cursor-pointer"
+                    >
+                      <Download className="w-3 h-3" />
+                      <span>Unduh Excel Mahasiswa Ini</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPrayerSelectedPersonKey("ALL")}
+                      className="px-3 py-1 rounded-full bg-white hover:bg-stone-100 border border-sky-300 text-sky-800 text-[11px] font-bold cursor-pointer"
+                    >
+                      Tampilkan Semua
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {prayerViewMode === "PER_STUDENT" ? (
+                <div className="rounded-3xl bg-white border border-stone-200 overflow-hidden shadow-sm">
+                  {/* Mobile Per-Student Cards */}
+                  <div className="block md:hidden divide-y divide-stone-100">
+                    {visiblePrayerStudentGroups.length === 0 ? (
+                      <div className="p-8 text-center text-stone-400 text-xs">
+                        Belum ada data absensi shalat mahasiswa untuk filter ini.
+                      </div>
+                    ) : (
+                      visiblePrayerStudentGroups.map((g, idx) => (
+                        <div key={g.key} className="p-4 space-y-2.5 bg-white">
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <span className="text-[10px] font-mono font-bold text-sky-700 bg-sky-50 border border-sky-200 px-2 py-0.5 rounded-full">
+                                #{idx + 1} • {g.nim}
+                              </span>
+                              <h4 className="font-bold text-stone-900 text-sm mt-1">{g.fullName}</h4>
+                              <p className="text-[11px] text-stone-500">{g.faculty}</p>
+                            </div>
+                            <span className="px-2.5 py-1 rounded-xl bg-[#003B73] text-white text-xs font-extrabold font-mono shrink-0">
+                              {g.items.length}x Shalat
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono font-bold">
+                            <span className="px-2 py-0.5 rounded-md bg-stone-100 text-stone-700">S: {g.subuh}</span>
+                            <span className="px-2 py-0.5 rounded-md bg-stone-100 text-stone-700">Dz: {g.dzuhur}</span>
+                            <span className="px-2 py-0.5 rounded-md bg-stone-100 text-stone-700">As: {g.ashar}</span>
+                            <span className="px-2 py-0.5 rounded-md bg-stone-100 text-stone-700">Mg: {g.maghrib}</span>
+                            <span className="px-2 py-0.5 rounded-md bg-stone-100 text-stone-700">Is: {g.isya}</span>
+                            <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200">
+                              Marbot: {g.marbotCount}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPrayerSelectedPersonKey(g.key);
+                                setPrayerViewMode("ALL_LOGS");
+                              }}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 text-[11px] font-bold cursor-pointer"
+                            >
+                              <Eye className="w-3 h-3" />
+                              <span>Lihat Riwayat</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => exportSingleStudentPrayerExcel(g)}
+                              disabled={exportingPrayerKey !== null}
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-[11px] font-bold cursor-pointer"
+                            >
+                              <Download className="w-3 h-3" />
+                              <span>
+                                {exportingPrayerKey === g.key ? "Mengunduh..." : "Unduh Excel (.xlsx)"}
+                              </span>
+                            </button>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+
+                  {/* Desktop Per-Student Table */}
+                  <div className="hidden md:block overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-stone-200 text-stone-500 uppercase text-[10px] tracking-wider bg-[#FAF8F5]">
+                          <th className="py-3.5 px-4 font-semibold w-12 text-center">No</th>
+                          <th className="py-3.5 px-4 font-semibold">NIM</th>
+                          <th className="py-3.5 px-4 font-semibold">Nama Mahasiswa</th>
+                          <th className="py-3.5 px-4 font-semibold">Fakultas</th>
+                          <th className="py-3.5 px-4 font-semibold text-center">5 Waktu (S / Dz / As / Mg / Is)</th>
+                          <th className="py-3.5 px-4 font-semibold text-center">Paraf Marbot</th>
+                          <th className="py-3.5 px-4 font-semibold text-center">Total Hadir</th>
+                          <th className="py-3.5 px-4 font-semibold text-right">Rekap Individu</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-stone-100 font-medium">
+                        {visiblePrayerStudentGroups.length === 0 ? (
+                          <tr>
+                            <td colSpan={8} className="py-8 text-center text-stone-400 text-xs">
+                              Belum ada data absensi shalat mahasiswa untuk filter ini.
+                            </td>
+                          </tr>
+                        ) : (
+                          visiblePrayerStudentGroups.map((g, idx) => (
+                            <tr key={g.key} className="hover:bg-stone-50">
+                              <td className="py-3.5 px-4 text-center text-stone-400 font-mono">{idx + 1}</td>
+                              <td className="py-3.5 px-4 font-mono font-bold text-sky-800">{g.nim}</td>
+                              <td className="py-3.5 px-4 text-stone-900 font-semibold">{g.fullName}</td>
+                              <td className="py-3.5 px-4 text-stone-600">{g.faculty}</td>
+                              <td className="py-3.5 px-4 text-center">
+                                <div className="inline-flex items-center gap-1 font-mono text-[10px] font-bold">
+                                  <span className="px-1.5 py-0.5 rounded bg-stone-100 text-stone-700" title="Subuh">
+                                    S:{g.subuh}
+                                  </span>
+                                  <span className="px-1.5 py-0.5 rounded bg-stone-100 text-stone-700" title="Dzuhur">
+                                    Dz:{g.dzuhur}
+                                  </span>
+                                  <span className="px-1.5 py-0.5 rounded bg-stone-100 text-stone-700" title="Ashar">
+                                    As:{g.ashar}
+                                  </span>
+                                  <span className="px-1.5 py-0.5 rounded bg-stone-100 text-stone-700" title="Maghrib">
+                                    Mg:{g.maghrib}
+                                  </span>
+                                  <span className="px-1.5 py-0.5 rounded bg-stone-100 text-stone-700" title="Isya">
+                                    Is:{g.isya}
+                                  </span>
+                                </div>
+                              </td>
+                              <td className="py-3.5 px-4 text-center">
+                                <span className="px-2.5 py-0.5 rounded-full text-[10px] bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">
+                                  {g.marbotCount}x Paraf
+                                </span>
+                              </td>
+                              <td className="py-3.5 px-4 text-center">
+                                <span className="px-2.5 py-1 rounded-lg bg-[#003B73]/10 text-[#003B73] font-mono font-extrabold text-xs">
+                                  {g.items.length}x Shalat
+                                </span>
+                              </td>
+                              <td className="py-3.5 px-4 text-right">
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setPrayerSelectedPersonKey(g.key);
+                                      setPrayerViewMode("ALL_LOGS");
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-stone-100 hover:bg-stone-200 text-stone-700 text-[11px] font-bold transition-colors cursor-pointer"
+                                  >
+                                    <Eye className="w-3 h-3" />
+                                    <span>Detail</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => exportSingleStudentPrayerExcel(g)}
+                                    disabled={exportingPrayerKey !== null}
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-[11px] font-bold transition-colors cursor-pointer"
+                                    title={`Unduh file Excel khusus untuk ${g.fullName}`}
+                                  >
+                                    <Download className="w-3 h-3" />
+                                    <span>
+                                      {exportingPrayerKey === g.key ? "Mengunduh..." : "Unduh .xlsx"}
+                                    </span>
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              ) : (
+              /* Data List Container */
               <div className="rounded-3xl bg-white border border-stone-200 overflow-hidden shadow-sm">
                 {/* Mobile View */}
                 <div className="block md:hidden divide-y divide-stone-100">
@@ -5614,6 +6648,7 @@ Ma'asyiral Muslimin Jamaah Shalat Jumat yang Dirahmati Allah,
                   </table>
                 </div>
               </div>
+              )}
             </div>
           );
         })()}
