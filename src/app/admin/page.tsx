@@ -262,6 +262,7 @@ export default function AdminDashboardPage() {
   const [agendas, setAgendas] = useState<Agenda[]>([]);
   const [registrations, setRegistrations] = useState<Registration[]>([]);
   const [registrationAgendaFilter, setRegistrationAgendaFilter] = useState<string>("ALL");
+  const [isExportingPresensi, setIsExportingPresensi] = useState<boolean>(false);
 
   const exportPresensiExcel = async () => {
     const listToExport =
@@ -273,6 +274,9 @@ export default function AdminDashboardPage() {
       alert("Tidak ada data presensi agenda untuk diunduh.");
       return;
     }
+
+    setIsExportingPresensi(true);
+    try {
 
     const selectedAgendaObj =
       registrationAgendaFilter === "ALL"
@@ -306,7 +310,7 @@ export default function AdminDashboardPage() {
         { header: "Waktu Presensi", key: "time", type: "text", align: "center", width: 15 },
         { header: "Verifikasi Lokasi GPS", key: "gps", type: "text", align: "center", width: 26 },
         { header: "Status", key: "status", type: "text", align: "center", width: 14 },
-        { header: "Foto Bukti", key: "photoUrl", type: "link", align: "center", width: 14, linkLabel: "Lihat Foto" },
+        { header: "Foto Bukti", key: "photoUrl", type: "image", align: "center", width: 18, linkLabel: "Lihat Foto" },
       ],
       rows: listToExport.map((reg, idx) => {
         const dateStr = reg.attendedAt
@@ -343,6 +347,9 @@ export default function AdminDashboardPage() {
       ],
       statusColumnKeys: ["gps", "status"],
     });
+    } finally {
+      setIsExportingPresensi(false);
+    }
   };
 
   // Absensi Shalat Berjamaah State & Export
@@ -350,6 +357,7 @@ export default function AdminDashboardPage() {
   const [prayerFilter, setPrayerFilter] = useState<string>("ALL");
   const [prayerMosqueFilter, setPrayerMosqueFilter] = useState<string>("ALL");
   const [prayerDateFilter, setPrayerDateFilter] = useState<string>("");
+  const [isExportingPrayer, setIsExportingPrayer] = useState<boolean>(false);
 
   // Modal Paraf & Cek Kehadiran Marbot di Admin
   const [parafTarget, setParafTarget] = useState<PrayerAttendance | null>(null);
@@ -524,6 +532,9 @@ export default function AdminDashboardPage() {
       return;
     }
 
+    setIsExportingPrayer(true);
+    try {
+
     const todayStr = new Date().toISOString().split("T")[0];
     const filterParts: string[] = [];
     if (prayerFilter !== "ALL") filterParts.push(`Shalat: ${prayerFilter}`);
@@ -557,8 +568,8 @@ export default function AdminDashboardPage() {
         { header: "Kehadiran Marbot", key: "marbotStatus", type: "text", align: "center", width: 20 },
         { header: "Nama Marbot", key: "marbotName", type: "text", align: "left", minWidth: 16, maxWidth: 22 },
         { header: "Keterangan Marbot", key: "marbotNotes", type: "text", align: "left", minWidth: 18, maxWidth: 28 },
-        { header: "Paraf Marbot", key: "marbotSignatureUrl", type: "link", align: "center", width: 14, linkLabel: "Lihat Paraf" },
-        { header: "Foto Bukti", key: "photoUrl", type: "link", align: "center", width: 14, linkLabel: "Lihat Foto" },
+        { header: "Paraf Marbot", key: "marbotSignatureUrl", type: "image", align: "center", width: 18, linkLabel: "Lihat Paraf" },
+        { header: "Foto Bukti", key: "photoUrl", type: "image", align: "center", width: 18, linkLabel: "Lihat Foto" },
       ],
       rows: list.map((item, idx) => {
         const timeStr = item.attendedAt
@@ -603,6 +614,9 @@ export default function AdminDashboardPage() {
       ],
       statusColumnKeys: ["gps", "marbotStatus"],
     });
+    } finally {
+      setIsExportingPrayer(false);
+    }
   };
   const [systemStatus, setSystemStatus] = useState<{ firebaseConfigured: boolean; imgbbConfigured?: boolean; blobConfigured?: boolean } | null>(null);
   const [showFirebaseModal, setShowFirebaseModal] = useState(false);
@@ -4958,10 +4972,11 @@ Ma'asyiral Muslimin Jamaah Shalat Jumat yang Dirahmati Allah,
                   <button
                     type="button"
                     onClick={exportPresensiExcel}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-sm transition-all whitespace-nowrap cursor-pointer active:scale-95"
+                    disabled={isExportingPresensi}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-bold shadow-sm transition-all whitespace-nowrap cursor-pointer active:scale-95"
                   >
                     <Download className="w-3.5 h-3.5 text-emerald-100" />
-                    <span>Download Excel (.xlsx)</span>
+                    <span>{isExportingPresensi ? "Menyiapkan Excel..." : "Download Excel (.xlsx)"}</span>
                   </button>
                 </div>
               </div>
@@ -5211,10 +5226,11 @@ Ma'asyiral Muslimin Jamaah Shalat Jumat yang Dirahmati Allah,
                   <button
                     type="button"
                     onClick={exportPrayerExcel}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-sm transition-all whitespace-nowrap cursor-pointer active:scale-95"
+                    disabled={isExportingPrayer}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-bold shadow-sm transition-all whitespace-nowrap cursor-pointer active:scale-95"
                   >
                     <Download className="w-3.5 h-3.5 text-emerald-100" />
-                    <span>Download Excel (.xlsx)</span>
+                    <span>{isExportingPrayer ? "Menyiapkan Excel..." : "Download Excel (.xlsx)"}</span>
                   </button>
                   {prayerAttendances.length > 0 && (
                     <button

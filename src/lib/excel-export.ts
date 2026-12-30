@@ -7,7 +7,7 @@ export interface ExcelColumnDef {
   minWidth?: number;
   maxWidth?: number;
   align?: "left" | "center" | "right";
-  type?: "text" | "number" | "currency" | "link";
+  type?: "text" | "number" | "currency" | "link" | "image";
   linkLabel?: string;
 }
 
@@ -68,15 +68,104 @@ function getStatusStyle(value: string): { fill: string; font: string } | null {
   return null;
 }
 
+interface EmbeddedImageData {
+  base64: string;
+  extension: "jpeg" | "png";
+  width: number;
+  height: number;
+}
+
+async function blobToExcelJpeg(blob: Blob, maxW = 110, maxH = 82): Promise<EmbeddedImageData | null> {
+  if (typeof document === "undefined") return null;
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("Image load failed"));
+      el.src = objectUrl;
+    });
+    const naturalW = img.naturalWidth || maxW;
+    const naturalH = img.naturalHeight || maxH;
+    const scale = Math.min(maxW / naturalW, maxH / naturalH, 1);
+    const targetW = Math.max(24, Math.round(naturalW * scale));
+    const targetH = Math.max(24, Math.round(naturalH * scale));
+
+    const canvas = document.createElement("canvas");
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return null;
+
+    // White background so transparent PNGs (e.g. signatures) remain clearly visible
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fillRect(0, 0, targetW, targetH);
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+
+    const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
+    const base64 = dataUrl.split(",")[1];
+    if (!base64) return null;
+
+    return { base64, extension: "jpeg", width: targetW, height: targetH };
+  } catch {
+    return null;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+async function fetchImageForExcel(rawUrl: string): Promise<EmbeddedImageData | null> {
+  const url = rawUrl.trim();
+  if (!url || url === "-") return null;
+
+  try {
+    if (url.startsWith("data:image/")) {
+      const res = await fetch(url);
+      const blob = await res.blob();
+      return await blobToExcelJpeg(blob);
+    }
+
+    if (url.startsWith("/")) {
+      const res = await fetch(url);
+      if (!res.ok) return null;
+      const blob = await res.blob();
+      return await blobToExcelJpeg(blob);
+    }
+
+    if (url.startsWith("http://") || url.startsWith("https://")) {
+      try {
+        const res = await fetch(url, { mode: "cors" });
+        if (res.ok) {
+          const blob = await res.blob();
+          const parsed = await blobToExcelJpeg(blob);
+          if (parsed) return parsed;
+        }
+      } catch {
+        // Fallback to same-origin image proxy when CORS blocks direct fetch
+      }
+
+      const proxyRes = await fetch(`/api/image-proxy?url=${encodeURIComponent(url)}`);
+      if (!proxyRes.ok) return null;
+      const proxyBlob = await proxyRes.blob();
+      return await blobToExcelJpeg(proxyBlob);
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 function estimateRowHeight(
   rowValues: Record<string, string | number | null | undefined>,
   columns: ExcelColumnDef[],
-  colWidths: number[]
+  colWidths: number[],
+  hasEmbeddedImage: boolean
 ): number {
   let maxLines = 1;
   columns.forEach((col, idx) => {
     const raw = rowValues[col.key];
     if (raw === null || raw === undefined) return;
+    if (col.type === "image") return;
     const text = col.type === "link" && String(raw).startsWith("http")
       ? col.linkLabel || "Lihat Tautan"
       : String(raw);
@@ -88,7 +177,8 @@ function estimateRowHeight(
     }
     if (totalLines > maxLines) maxLines = totalLines;
   });
-  return Math.max(22, Math.min(maxLines * 15 + 8, 120));
+  const textHeight = Math.max(22, Math.min(maxLines * 15 + 8, 120));
+  return hasEmbeddedImage ? Math.max(textHeight, 72) : textHeight;
 }
 
 export async function exportStyledExcel(options: ExportStyledExcelOptions): Promise<void> {
@@ -166,9 +256,33 @@ export async function exportStyledExcel(options: ExportStyledExcelOptions): Prom
   const r4 = worksheet.addRow([]);
   r4.height = 8;
 
+  // Pre-fetch any embedded images in batches so Excel cells can render real thumbnails
+  const imageCols = columns.filter((c) => c.type === "image");
+  const embeddedImageMap = new Map<string, EmbeddedImageData>();
+  if (imageCols.length > 0) {
+    const uniqueUrls = new Set<string>();
+    for (const row of rows) {
+      for (const col of imageCols) {
+        const val = String(row[col.key] ?? "").trim();
+        if (val && val !== "-") uniqueUrls.add(val);
+      }
+    }
+    const urlList = Array.from(uniqueUrls);
+    const BATCH_SIZE = 6;
+    for (let i = 0; i < urlList.length; i += BATCH_SIZE) {
+      const batch = urlList.slice(i, i + BATCH_SIZE);
+      const results = await Promise.all(batch.map((u) => fetchImageForExcel(u)));
+      batch.forEach((u, idx) => {
+        const img = results[idx];
+        if (img) embeddedImageMap.set(u, img);
+      });
+    }
+  }
+
   // Compute optimal column widths first
   const colWidths = columns.map((col) => {
     if (col.width) return col.width;
+    if (col.type === "image") return 18;
     let maxLen = col.header.length + 3;
     for (const row of rows) {
       const raw = row[col.key];
@@ -220,12 +334,27 @@ export async function exportStyledExcel(options: ExportStyledExcelOptions): Prom
   const firstDataRow = headerRowIndex + 1;
   rows.forEach((rowData, rowIdx) => {
     const isEven = rowIdx % 2 === 1;
+    let rowHasImage = false;
     const rowValues = columns.map((col) => {
       const val = rowData[col.key];
       if (val === null || val === undefined || val === "") return "-";
       if (col.type === "number" || col.type === "currency") {
         const num = Number(val);
         return Number.isNaN(num) ? 0 : num;
+      }
+      if (col.type === "image") {
+        const urlStr = String(val).trim();
+        if (embeddedImageMap.has(urlStr)) {
+          rowHasImage = true;
+          return "";
+        }
+        if (urlStr.startsWith("http://") || urlStr.startsWith("https://")) {
+          return {
+            text: col.linkLabel || "Lihat Foto",
+            hyperlink: urlStr,
+          };
+        }
+        return "-";
       }
       if (col.type === "link") {
         const urlStr = String(val).trim();
@@ -241,7 +370,24 @@ export async function exportStyledExcel(options: ExportStyledExcelOptions): Prom
     });
 
     const excelRow = worksheet.addRow(rowValues);
-    excelRow.height = estimateRowHeight(rowData, columns, colWidths);
+    excelRow.height = estimateRowHeight(rowData, columns, colWidths, rowHasImage);
+
+    // Embed images into matching cells
+    columns.forEach((col, colIdx) => {
+      if (col.type !== "image") return;
+      const urlStr = String(rowData[col.key] ?? "").trim();
+      const imgData = embeddedImageMap.get(urlStr);
+      if (!imgData) return;
+      const imageId = workbook.addImage({
+        base64: imgData.base64,
+        extension: imgData.extension,
+      });
+      worksheet.addImage(imageId, {
+        tl: { col: colIdx + 0.12, row: excelRow.number - 1 + 0.08 },
+        ext: { width: imgData.width, height: imgData.height },
+        editAs: "oneCell",
+      });
+    });
 
     excelRow.eachCell((cell, colNumber) => {
       const col = columns[colNumber - 1];
