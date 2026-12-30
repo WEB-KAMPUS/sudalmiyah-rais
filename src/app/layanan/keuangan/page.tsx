@@ -7,6 +7,7 @@ import Footer from "@/components/Footer";
 import MobileBottomNav from "@/components/MobileBottomNav";
 import { useLanguage } from "@/context/LanguageContext";
 import { FinancialCategory, FinancialRecord } from "@/lib/types";
+import { exportStyledExcel } from "@/lib/excel-export";
 import {
   Wallet,
   TrendingUp,
@@ -169,47 +170,79 @@ export default function KeuanganMasjidPage() {
     };
   }, [records]);
 
-  const handleExportCsv = () => {
+  const handleExportExcel = async () => {
     if (filteredRecords.length === 0) return;
-    const headers = [
-      "No",
-      "Tanggal",
-      "Jenis",
-      "Kategori",
-      "Masjid",
-      "Judul Transaksi",
-      "Kegunaan / Rincian",
-      "Sumber / Penerima",
-      "Pemasukan (Rp)",
-      "Pengeluaran (Rp)",
-      "Status",
-    ];
-    const rows = filteredRecords.map((r, i) => {
-      const cat = CATEGORY_LABELS_ID[r.category] || r.category;
-      const mosque = r.mosqueName || "Masjid Hj. Sudalmiyah Rais";
-      const esc = (v: string) => `"${String(v || "").replace(/"/g, '""')}"`;
-      return [
-        i + 1,
-        esc(r.date),
-        esc(r.type === "INCOME" ? "Pemasukan" : "Pengeluaran"),
-        esc(cat),
-        esc(mosque),
-        esc(r.title),
-        esc(r.description),
-        esc(r.donorName || "-"),
-        r.type === "INCOME" ? r.amount : 0,
-        r.type === "EXPENSE" ? r.amount : 0,
-        esc(r.isVerified ? `Terverifikasi (${r.verifiedBy || "Takmir"})` : "Menunggu Verifikasi"),
-      ].join(",");
+
+    const totalIncome = filteredRecords.reduce(
+      (acc, r) => acc + (r.type === "INCOME" ? Number(r.amount || 0) : 0),
+      0
+    );
+    const totalExpense = filteredRecords.reduce(
+      (acc, r) => acc + (r.type === "EXPENSE" ? Number(r.amount || 0) : 0),
+      0
+    );
+
+    const firstDataRow = 6;
+    const lastDataRow = firstDataRow + filteredRecords.length - 1;
+    const totalRowNumber = lastDataRow + 1;
+
+    const filterParts: string[] = [];
+    if (typeFilter !== "ALL") filterParts.push(`Jenis: ${typeFilter === "INCOME" ? "Pemasukan" : "Pengeluaran"}`);
+    if (categoryFilter !== "ALL") filterParts.push(`Kategori: ${CATEGORY_LABELS_ID[categoryFilter as FinancialCategory] || categoryFilter}`);
+    if (monthFilter !== "ALL") filterParts.push(`Bulan: ${monthFilter}`);
+    if (mosqueFilter !== "ALL") filterParts.push(`Masjid: ${mosqueFilter}`);
+    if (searchQuery.trim()) filterParts.push(`Cari: "${searchQuery.trim()}"`);
+
+    await exportStyledExcel({
+      filename: `Laporan_Keuangan_Masjid_UMS_${new Date().toISOString().slice(0, 10)}.xlsx`,
+      sheetName: "Laporan Keuangan",
+      title: "LAPORAN TRANSPARANSI KEUANGAN MASJID",
+      filterInfo: filterParts.length > 0 ? filterParts.join(", ") : "Semua Data",
+      columns: [
+        { header: "No", key: "no", type: "number", align: "center", width: 6 },
+        { header: "Tanggal", key: "date", type: "text", align: "center", width: 14 },
+        { header: "Jenis", key: "type", type: "text", align: "center", width: 14 },
+        { header: "Kategori", key: "category", type: "text", align: "left", minWidth: 18, maxWidth: 24 },
+        { header: "Masjid", key: "mosque", type: "text", align: "left", minWidth: 22, maxWidth: 30 },
+        { header: "Judul Transaksi", key: "title", type: "text", align: "left", minWidth: 22, maxWidth: 32 },
+        { header: "Kegunaan / Rincian", key: "description", type: "text", align: "left", minWidth: 24, maxWidth: 40 },
+        { header: "Sumber / Penerima", key: "donorName", type: "text", align: "left", minWidth: 18, maxWidth: 24 },
+        { header: "Pemasukan (Rp)", key: "income", type: "currency", align: "right", width: 19 },
+        { header: "Pengeluaran (Rp)", key: "expense", type: "currency", align: "right", width: 19 },
+        { header: "Status", key: "status", type: "text", align: "center", width: 24 },
+      ],
+      rows: filteredRecords.map((r, i) => ({
+        no: i + 1,
+        date: r.date || "-",
+        type: r.type === "INCOME" ? "Pemasukan" : "Pengeluaran",
+        category: CATEGORY_LABELS_ID[r.category] || r.category,
+        mosque: r.mosqueName || "Masjid Hj. Sudalmiyah Rais",
+        title: r.title || "-",
+        description: r.description || "-",
+        donorName: r.donorName || "-",
+        income: r.type === "INCOME" ? Number(r.amount || 0) : 0,
+        expense: r.type === "EXPENSE" ? Number(r.amount || 0) : 0,
+        status: r.isVerified ? `Terverifikasi (${r.verifiedBy || "Takmir"})` : "Menunggu Verifikasi",
+      })),
+      summaryRows: [
+        {
+          label: "TOTAL",
+          highlight: "total",
+          values: {
+            income: { formula: `SUM(I${firstDataRow}:I${lastDataRow})`, result: totalIncome },
+            expense: { formula: `SUM(J${firstDataRow}:J${lastDataRow})`, result: totalExpense },
+          },
+        },
+        {
+          label: "SALDO BERSIH (Pemasukan - Pengeluaran)",
+          highlight: "balance",
+          values: {
+            income: { formula: `I${totalRowNumber}-J${totalRowNumber}`, result: totalIncome - totalExpense },
+          },
+        },
+      ],
+      statusColumnKeys: ["type", "status"],
     });
-    const csv = "\uFEFF" + [headers.join(","), ...rows].join("\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `laporan-keuangan-masjid-ums-${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
   };
 
   const categoryLabels = isEn ? CATEGORY_LABELS_EN : CATEGORY_LABELS_ID;
@@ -247,12 +280,12 @@ export default function KeuanganMasjidPage() {
             <div className="flex flex-wrap items-center gap-2.5 shrink-0 print:hidden">
               <button
                 type="button"
-                onClick={handleExportCsv}
+                onClick={handleExportExcel}
                 disabled={filteredRecords.length === 0}
                 className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/25 text-white text-xs font-bold transition-all disabled:opacity-40 cursor-pointer"
               >
                 <Download className="w-4 h-4 text-amber-300" />
-                <span>{isEn ? "Download CSV" : "Unduh Excel / CSV"}</span>
+                <span>{isEn ? "Download Excel (.xlsx)" : "Unduh Excel (.xlsx)"}</span>
               </button>
               <button
                 type="button"

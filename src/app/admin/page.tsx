@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
+import { exportStyledExcel } from "@/lib/excel-export";
 import {
   Calendar,
   Users,
@@ -262,7 +263,7 @@ export default function AdminDashboardPage() {
   const [registrations, setRegistrations] = useState<Registration[]>([]);
   const [registrationAgendaFilter, setRegistrationAgendaFilter] = useState<string>("ALL");
 
-  const exportPresensiCsv = () => {
+  const exportPresensiExcel = async () => {
     const listToExport =
       registrationAgendaFilter === "ALL"
         ? registrations
@@ -273,66 +274,75 @@ export default function AdminDashboardPage() {
       return;
     }
 
-    const headers = [
-      "No",
-      "Kode Tiket",
-      "Nama Lengkap",
-      "Peran Jamaah",
-      "NIM",
-      "Fakultas",
-      "Email",
-      "No WhatsApp",
-      "Agenda Kegiatan",
-      "Tanggal Presensi",
-      "Waktu Presensi",
-      "Verifikasi Lokasi GPS",
-      "Status",
-      "URL Foto Bukti",
-    ];
-
-    const rows = listToExport.map((reg, idx) => {
-      const dateStr = reg.attendedAt
-        ? new Date(reg.attendedAt).toLocaleDateString("id-ID")
-        : reg.registeredAt
-        ? new Date(reg.registeredAt).toLocaleDateString("id-ID")
-        : "-";
-      const timeStr = reg.attendedAt
-        ? new Date(reg.attendedAt).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }) + " WIB"
-        : "-";
-
-      return [
-        idx + 1,
-        `"${reg.ticketCode || "-"}"`,
-        `"${(reg.fullName || "").replace(/"/g, '""')}"`,
-        `"${reg.participantRole || (reg.isUmsStudent ? "MAHASISWA" : "UMUM")}"`,
-        `"${reg.nim || "-"}"`,
-        `"${(reg.faculty || "-").replace(/"/g, '""')}"`,
-        `"${reg.email || "-"}"`,
-        `"${reg.phone || "-"}"`,
-        `"${(reg.agendaTitle || "-").replace(/"/g, '""')}"`,
-        `"${dateStr}"`,
-        `"${timeStr}"`,
-        `"${reg.locationVerified ? "Terverifikasi di Kawasan Masjid UMS" : "Manual"}"`,
-        `"${reg.status}"`,
-        `"${reg.photoUrl || "-"}"`,
-      ].join(",");
-    });
-
-    const csvContent = "\uFEFF" + [headers.join(","), ...rows].join("\r\n");
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
+    const selectedAgendaObj =
+      registrationAgendaFilter === "ALL"
+        ? null
+        : agendas.find((a) => a.id === registrationAgendaFilter);
     const agendaTitle =
       registrationAgendaFilter === "ALL"
         ? "Semua_Agenda"
-        : (agendas.find((a) => a.id === registrationAgendaFilter)?.title || "Agenda").replace(/[^a-zA-Z0-9]/g, "_").substring(0, 30);
+        : (selectedAgendaObj?.title || "Agenda").replace(/[^a-zA-Z0-9]/g, "_").substring(0, 30);
     const todayStr = new Date().toISOString().split("T")[0];
-    link.href = url;
-    link.setAttribute("download", `Rekap_Presensi_${agendaTitle}_${todayStr}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+
+    const totalMhs = listToExport.filter((r) => r.isUmsStudent || r.participantRole === "MAHASISWA").length;
+    const totalGps = listToExport.filter((r) => r.locationVerified).length;
+
+    await exportStyledExcel({
+      filename: `Rekap_Presensi_${agendaTitle}_${todayStr}.xlsx`,
+      sheetName: "Presensi Agenda",
+      title: "REKAP PRESENSI KEHADIRAN AGENDA & KAJIAN",
+      filterInfo: selectedAgendaObj ? `Agenda: ${selectedAgendaObj.title}` : "Semua Agenda",
+      columns: [
+        { header: "No", key: "no", type: "number", align: "center", width: 6 },
+        { header: "Kode Tiket", key: "ticketCode", type: "text", align: "center", width: 16 },
+        { header: "Nama Lengkap", key: "fullName", type: "text", align: "left", minWidth: 20, maxWidth: 28 },
+        { header: "Peran Jamaah", key: "role", type: "text", align: "center", width: 16 },
+        { header: "NIM", key: "nim", type: "text", align: "center", width: 16 },
+        { header: "Fakultas", key: "faculty", type: "text", align: "left", minWidth: 16, maxWidth: 26 },
+        { header: "Email", key: "email", type: "text", align: "left", minWidth: 20, maxWidth: 28 },
+        { header: "No WhatsApp", key: "phone", type: "text", align: "center", width: 16 },
+        { header: "Agenda Kegiatan", key: "agendaTitle", type: "text", align: "left", minWidth: 22, maxWidth: 34 },
+        { header: "Tanggal Presensi", key: "date", type: "text", align: "center", width: 16 },
+        { header: "Waktu Presensi", key: "time", type: "text", align: "center", width: 15 },
+        { header: "Verifikasi Lokasi GPS", key: "gps", type: "text", align: "center", width: 26 },
+        { header: "Status", key: "status", type: "text", align: "center", width: 14 },
+        { header: "Foto Bukti", key: "photoUrl", type: "link", align: "center", width: 14, linkLabel: "Lihat Foto" },
+      ],
+      rows: listToExport.map((reg, idx) => {
+        const dateStr = reg.attendedAt
+          ? new Date(reg.attendedAt).toLocaleDateString("id-ID")
+          : reg.registeredAt
+          ? new Date(reg.registeredAt).toLocaleDateString("id-ID")
+          : "-";
+        const timeStr = reg.attendedAt
+          ? new Date(reg.attendedAt).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }) + " WIB"
+          : "-";
+        return {
+          no: idx + 1,
+          ticketCode: reg.ticketCode || "-",
+          fullName: reg.fullName || "-",
+          role: reg.participantRole || (reg.isUmsStudent ? "MAHASISWA" : "UMUM"),
+          nim: reg.nim || "-",
+          faculty: reg.faculty || "-",
+          email: reg.email || "-",
+          phone: reg.phone || "-",
+          agendaTitle: reg.agendaTitle || "-",
+          date: dateStr,
+          time: timeStr,
+          gps: reg.locationVerified ? "Terverifikasi di Kawasan Masjid UMS" : "Manual",
+          status: reg.status || "-",
+          photoUrl: reg.photoUrl || "-",
+        };
+      }),
+      summaryRows: [
+        {
+          label: `RINGKASAN: Total ${listToExport.length} Jamaah (${totalMhs} Mahasiswa, ${listToExport.length - totalMhs} Umum/Dosen) | GPS Terverifikasi: ${totalGps}`,
+          highlight: "total",
+          values: {},
+        },
+      ],
+      statusColumnKeys: ["gps", "status"],
+    });
   };
 
   // Absensi Shalat Berjamaah State & Export
@@ -497,7 +507,7 @@ export default function AdminDashboardPage() {
     }
   };
 
-  const exportPrayerCsv = () => {
+  const exportPrayerExcel = async () => {
     let list = prayerAttendances;
     if (prayerFilter !== "ALL") {
       list = list.filter((p) => p.prayerName.toUpperCase() === prayerFilter.toUpperCase());
@@ -514,75 +524,85 @@ export default function AdminDashboardPage() {
       return;
     }
 
-    const headers = [
-      "No",
-      "Kode Tiket",
-      "Waktu Shalat",
-      "Masjid Kampus",
-      "Lokasi Kampus",
-      "Nama Jamaah",
-      "Kategori Jamaah",
-      "NIM",
-      "Fakultas",
-      "No WhatsApp",
-      "Tanggal",
-      "Waktu Presensi",
-      "Verifikasi GPS",
-      "Jarak (Meter)",
-      "Akurasi GPS (Meter)",
-      "Kehadiran Marbot",
-      "Nama Marbot",
-      "Keterangan Marbot",
-      "URL Paraf Marbot",
-      "URL Foto Bukti",
-    ];
-
-    const rows = list.map((item, idx) => {
-      const timeStr = item.attendedAt
-        ? new Date(item.attendedAt).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }) + " WIB"
-        : "-";
-      const marbotStatusLabel =
-        item.marbotPresent === true
-          ? "Ada Marbot & Paraf"
-          : item.marbotPresent === false
-          ? "Tidak Ada Marbot"
-          : "Belum Tercatat";
-
-      return [
-        idx + 1,
-        `"${item.ticketCode || "-"}"`,
-        `"${item.prayerName}"`,
-        `"${(item.mosqueName || "-").replace(/"/g, '""')}"`,
-        `"${(item.mosqueLocation || "-").replace(/"/g, '""')}"`,
-        `"${(item.fullName || "").replace(/"/g, '""')}"`,
-        `"${item.participantRole}"`,
-        `"${item.nim || "-"}"`,
-        `"${(item.faculty || "-").replace(/"/g, '""')}"`,
-        `"${item.phone || "-"}"`,
-        `"${item.date || "-"}"`,
-        `"${timeStr}"`,
-        `"${item.locationVerified ? "Terverifikasi di Kawasan Masjid UMS" : "Manual"}"`,
-        `"${item.distanceMeters || 0}"`,
-        `"${item.gpsAccuracyMeters ?? "-"}"`,
-        `"${marbotStatusLabel}"`,
-        `"${(item.marbotName || "-").replace(/"/g, '""')}"`,
-        `"${(item.marbotNotes || "-").replace(/"/g, '""')}"`,
-        `"${item.marbotSignatureUrl || "-"}"`,
-        `"${item.photoUrl || "-"}"`,
-      ].join(",");
-    });
-
-    const csvContent = "\uFEFF" + [headers.join(","), ...rows].join("\r\n");
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
     const todayStr = new Date().toISOString().split("T")[0];
-    link.href = url;
-    link.setAttribute("download", `Rekap_Absensi_Shalat_Berjamaah_${prayerFilter}_${todayStr}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    const filterParts: string[] = [];
+    if (prayerFilter !== "ALL") filterParts.push(`Shalat: ${prayerFilter}`);
+    if (prayerMosqueFilter !== "ALL") filterParts.push(`Masjid: ${list[0]?.mosqueName || prayerMosqueFilter}`);
+    if (prayerDateFilter) filterParts.push(`Tanggal: ${prayerDateFilter}`);
+
+    const totalMarbot = list.filter((i) => i.marbotPresent === true).length;
+    const totalGps = list.filter((i) => i.locationVerified).length;
+
+    await exportStyledExcel({
+      filename: `Rekap_Absensi_Shalat_Berjamaah_${prayerFilter}_${todayStr}.xlsx`,
+      sheetName: "Absensi Shalat",
+      title: "REKAP ABSENSI SHALAT BERJAMAAH MASJID KAMPUS UMS",
+      filterInfo: filterParts.length > 0 ? filterParts.join(", ") : "Semua Waktu & Masjid",
+      columns: [
+        { header: "No", key: "no", type: "number", align: "center", width: 6 },
+        { header: "Kode Tiket", key: "ticketCode", type: "text", align: "center", width: 16 },
+        { header: "Waktu Shalat", key: "prayerName", type: "text", align: "center", width: 14 },
+        { header: "Masjid Kampus", key: "mosqueName", type: "text", align: "left", minWidth: 20, maxWidth: 30 },
+        { header: "Lokasi Kampus", key: "mosqueLocation", type: "text", align: "left", minWidth: 16, maxWidth: 24 },
+        { header: "Nama Jamaah", key: "fullName", type: "text", align: "left", minWidth: 18, maxWidth: 26 },
+        { header: "Kategori Jamaah", key: "role", type: "text", align: "center", width: 16 },
+        { header: "NIM", key: "nim", type: "text", align: "center", width: 16 },
+        { header: "Fakultas", key: "faculty", type: "text", align: "left", minWidth: 16, maxWidth: 24 },
+        { header: "No WhatsApp", key: "phone", type: "text", align: "center", width: 16 },
+        { header: "Tanggal", key: "date", type: "text", align: "center", width: 14 },
+        { header: "Waktu Presensi", key: "time", type: "text", align: "center", width: 15 },
+        { header: "Verifikasi GPS", key: "gps", type: "text", align: "center", width: 26 },
+        { header: "Jarak (m)", key: "distanceMeters", type: "number", align: "right", width: 12 },
+        { header: "Akurasi GPS (m)", key: "gpsAccuracyMeters", type: "number", align: "right", width: 15 },
+        { header: "Kehadiran Marbot", key: "marbotStatus", type: "text", align: "center", width: 20 },
+        { header: "Nama Marbot", key: "marbotName", type: "text", align: "left", minWidth: 16, maxWidth: 22 },
+        { header: "Keterangan Marbot", key: "marbotNotes", type: "text", align: "left", minWidth: 18, maxWidth: 28 },
+        { header: "Paraf Marbot", key: "marbotSignatureUrl", type: "link", align: "center", width: 14, linkLabel: "Lihat Paraf" },
+        { header: "Foto Bukti", key: "photoUrl", type: "link", align: "center", width: 14, linkLabel: "Lihat Foto" },
+      ],
+      rows: list.map((item, idx) => {
+        const timeStr = item.attendedAt
+          ? new Date(item.attendedAt).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }) + " WIB"
+          : "-";
+        const marbotStatusLabel =
+          item.marbotPresent === true
+            ? "Ada Marbot & Paraf"
+            : item.marbotPresent === false
+            ? "Tidak Ada Marbot"
+            : "Belum Tercatat";
+
+        return {
+          no: idx + 1,
+          ticketCode: item.ticketCode || "-",
+          prayerName: item.prayerName || "-",
+          mosqueName: item.mosqueName || "-",
+          mosqueLocation: item.mosqueLocation || "-",
+          fullName: item.fullName || "-",
+          role: item.participantRole || "-",
+          nim: item.nim || "-",
+          faculty: item.faculty || "-",
+          phone: item.phone || "-",
+          date: item.date || "-",
+          time: timeStr,
+          gps: item.locationVerified ? "Terverifikasi di Kawasan Masjid UMS" : "Manual",
+          distanceMeters: item.distanceMeters ?? 0,
+          gpsAccuracyMeters: item.gpsAccuracyMeters ?? 0,
+          marbotStatus: marbotStatusLabel,
+          marbotName: item.marbotName || "-",
+          marbotNotes: item.marbotNotes || "-",
+          marbotSignatureUrl: item.marbotSignatureUrl || "-",
+          photoUrl: item.photoUrl || "-",
+        };
+      }),
+      summaryRows: [
+        {
+          label: `RINGKASAN: Total ${list.length} Absensi | Ada Marbot & Paraf: ${totalMarbot} | GPS Terverifikasi: ${totalGps}`,
+          highlight: "total",
+          values: {},
+        },
+      ],
+      statusColumnKeys: ["gps", "marbotStatus"],
+    });
   };
   const [systemStatus, setSystemStatus] = useState<{ firebaseConfigured: boolean; imgbbConfigured?: boolean; blobConfigured?: boolean } | null>(null);
   const [showFirebaseModal, setShowFirebaseModal] = useState(false);
@@ -4937,11 +4957,11 @@ Ma'asyiral Muslimin Jamaah Shalat Jumat yang Dirahmati Allah,
                   </Link>
                   <button
                     type="button"
-                    onClick={exportPresensiCsv}
+                    onClick={exportPresensiExcel}
                     className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-sm transition-all whitespace-nowrap cursor-pointer active:scale-95"
                   >
                     <Download className="w-3.5 h-3.5 text-emerald-100" />
-                    <span>Download Spreadsheet / Excel (.csv)</span>
+                    <span>Download Excel (.xlsx)</span>
                   </button>
                 </div>
               </div>
@@ -5190,11 +5210,11 @@ Ma'asyiral Muslimin Jamaah Shalat Jumat yang Dirahmati Allah,
                   </Link>
                   <button
                     type="button"
-                    onClick={exportPrayerCsv}
+                    onClick={exportPrayerExcel}
                     className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-sm transition-all whitespace-nowrap cursor-pointer active:scale-95"
                   >
                     <Download className="w-3.5 h-3.5 text-emerald-100" />
-                    <span>Download Spreadsheet / Excel (.csv)</span>
+                    <span>Download Excel (.xlsx)</span>
                   </button>
                   {prayerAttendances.length > 0 && (
                     <button
